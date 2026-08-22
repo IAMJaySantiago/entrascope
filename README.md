@@ -1,6 +1,6 @@
 # EntraScope
 
-A read-only PowerShell audit tool that reports on governance and security posture in a Microsoft Entra ID tenant. It answers the questions an identity security review actually asks — who holds standing privilege, which apps can act on the whole directory, which guests were never offboarded — and produces evidence you can hand to an auditor.
+A read-only PowerShell audit tool that reports on governance and security posture in a Microsoft Entra ID tenant. It answers the questions an identity security review actually asks. Who holds standing privilege, which apps can act on the whole directory, which guests were never offboarded, and produces evidence you can hand to an auditor.
 
 **It never writes to your tenant.** Every Graph call goes through a single wrapper that hard-codes the `GET` verb, so there is no code path capable of creating, modifying or deleting anything.
 
