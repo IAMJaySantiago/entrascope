@@ -1,0 +1,695 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EntraScope</title>
+<style>
+  @property --sweep   { syntax: '<angle>';      initial-value: 0deg; inherits: false; }
+  @property --glow-x  { syntax: '<percentage>'; initial-value: 50%;  inherits: false; }
+  @property --glow-y  { syntax: '<percentage>'; initial-value: 0%;   inherits: false; }
+
+  :root {
+    color-scheme: light;
+    --surface:#fcfcfb; --ink:#0b0b0b; --ink-2:#52514e; --ink-muted:#898781;
+    --grid:#e1e0d9; --axis:#c3c2b7; --border:rgba(11,11,11,.10);
+    --risk:#d03b3b; --warning:#fab219; --warn-ink:#7d5400; --info:#898781;
+    --risk-wash:rgba(208,59,59,.065); --chrome:rgba(250,250,248,.80);
+    --seg-ink:#ffffff; --glow:rgba(11,11,11,.045); --mood:42,120,214;
+    --lift: 0 1px 2px rgba(11,11,11,.04), 0 8px 24px -6px rgba(11,11,11,.10), 0 24px 48px -20px rgba(11,11,11,.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      color-scheme: dark;
+      --surface:#1a1a19; --ink:#fff; --ink-2:#c3c2b7; --ink-muted:#898781;
+      --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,.12);
+      --warn-ink:#fab219; --risk-wash:rgba(208,59,59,.13);
+      --chrome:rgba(14,14,13,.78); --glow:rgba(255,255,255,.055); --mood:57,135,229;
+      --lift: 0 1px 2px rgba(0,0,0,.5), 0 8px 24px -6px rgba(0,0,0,.55), 0 24px 48px -20px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface:#1a1a19; --ink:#fff; --ink-2:#c3c2b7; --ink-muted:#898781;
+    --grid:#2c2c2a; --axis:#383835; --border:rgba(255,255,255,.12);
+    --warn-ink:#fab219; --risk-wash:rgba(208,59,59,.13);
+    --chrome:rgba(14,14,13,.78); --glow:rgba(255,255,255,.055); --mood:57,135,229;
+    --lift: 0 1px 2px rgba(0,0,0,.5), 0 8px 24px -6px rgba(0,0,0,.55), 0 24px 48px -20px rgba(0,0,0,.6);
+  }
+
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; scroll-padding-top:120px; }
+  body {
+    margin:0; color:var(--ink); background:#f2f2f0;
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;
+    font-size:16px; line-height:1.55; -webkit-font-smoothing:antialiased;
+  }
+  body::before {
+    content:''; position:fixed; inset:0; z-index:-1; transition:background 1.1s ease;
+    background:
+      radial-gradient(1100px 720px at 12% -8%, rgba(var(--mood),.13), transparent 62%),
+      radial-gradient(900px 620px at 92% 6%,   rgba(var(--mood),.07), transparent 58%),
+      radial-gradient(760px 760px at 72% 98%,  rgba(var(--mood),.05), transparent 60%),
+      linear-gradient(178deg,#f6f6f4,#eeeeec 55%,#e9e9e7);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) body { background:#080808; }
+    :root:not([data-theme="light"]) body::before {
+      background:
+        radial-gradient(1100px 720px at 12% -8%, rgba(var(--mood),.19), transparent 62%),
+        radial-gradient(900px 620px at 92% 6%,   rgba(var(--mood),.11), transparent 58%),
+        radial-gradient(760px 760px at 72% 98%,  rgba(var(--mood),.08), transparent 60%),
+        linear-gradient(178deg,#0c0c0c,#0a0a0a 55%,#070707);
+    }
+  }
+  :root[data-theme="dark"] body { background:#080808; }
+  :root[data-theme="dark"] body::before {
+    background:
+      radial-gradient(1100px 720px at 12% -8%, rgba(var(--mood),.19), transparent 62%),
+      radial-gradient(900px 620px at 92% 6%,   rgba(var(--mood),.11), transparent 58%),
+      radial-gradient(760px 760px at 72% 98%,  rgba(var(--mood),.08), transparent 60%),
+      linear-gradient(178deg,#0c0c0c,#0a0a0a 55%,#070707);
+  }
+
+  .wrap { max-width:1140px; margin:0 auto; padding:0 28px; }
+
+  .progress {
+    position:fixed; inset:0 0 auto 0; height:2.5px; z-index:60;
+    background:linear-gradient(90deg,var(--risk),var(--warning) 42%,rgba(var(--mood),.9));
+    transform:scaleX(0); transform-origin:0 50%;
+  }
+  @keyframes progress-grow { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+  @supports (animation-timeline: scroll()) {
+    .progress { animation:progress-grow linear both; animation-timeline:scroll(root block); }
+  }
+
+  .sticky {
+    position:sticky; top:0; z-index:40; background:var(--chrome);
+    backdrop-filter:saturate(180%) blur(20px); -webkit-backdrop-filter:saturate(180%) blur(20px);
+    border-bottom:1px solid transparent; transition:border-color .3s ease;
+  }
+  .sticky.stuck { border-bottom-color:var(--border); }
+  .sticky-inner {
+    max-width:1140px; margin:0 auto; padding:12px 28px; display:flex;
+    align-items:center; gap:14px; font-size:13.5px; color:var(--ink-muted);
+  }
+  .sticky-title { font-weight:590; color:var(--ink); }
+  .strip { height:0; overflow:hidden; transition:height .36s cubic-bezier(.22,.61,.24,1); }
+  .strip.show { height:44px; }
+  .strip-inner { max-width:1140px; margin:0 auto; padding:0 28px 12px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .s-item {
+    display:inline-flex; align-items:center; gap:7px; white-space:nowrap; font-size:13px;
+    color:var(--ink-2); background:transparent; border:1px solid transparent; border-radius:999px;
+    padding:4px 11px; font-family:inherit; cursor:pointer; transition:background .18s ease, border-color .18s ease;
+  }
+  .s-item:hover { background:var(--glow); border-color:var(--border); }
+  .s-item b { font-weight:660; color:var(--ink); font-variant-numeric:tabular-nums; }
+  .s-item.risk b { color:var(--risk); }
+  .s-total { margin-left:auto; color:var(--ink-muted); font-size:13px; white-space:nowrap; }
+  .dot { width:9px; height:9px; border-radius:50%; flex:none; }
+
+  .hero { padding:92px 0 56px; display:grid; grid-template-columns:1fr auto; gap:56px; align-items:center; }
+  .eyebrow { font-size:12px; font-weight:630; letter-spacing:.09em; text-transform:uppercase; color:var(--ink-muted); margin-bottom:18px; }
+  h1 { font-size:clamp(34px,5vw,55px); font-weight:665; letter-spacing:-.033em; line-height:1.07; margin:0 0 20px; max-width:18ch; }
+  .hero-sub { font-size:18px; color:var(--ink-2); max-width:52ch; margin:0; }
+  .hero-meta {
+    display:flex; flex-wrap:wrap; gap:8px 26px; font-size:13.5px; color:var(--ink-muted);
+    padding-top:22px; margin-top:32px; border-top:1px solid var(--border); grid-column:1/-1;
+  }
+  .hero-meta b { font-weight:560; color:var(--ink-2); }
+
+  .ring-wrap { position:relative; width:190px; height:190px; flex:none; }
+  .ring {
+    position:absolute; inset:0; border-radius:50%; --sweep:360deg;
+    background:conic-gradient(var(--risk) 0 var(--risk-deg), var(--warning) var(--risk-deg) var(--warn-deg), var(--info) var(--warn-deg) 360deg);
+    -webkit-mask:
+      radial-gradient(farthest-side, transparent calc(100% - 15px), #000 calc(100% - 14px)),
+      conic-gradient(#000 var(--sweep), transparent 0);
+    -webkit-mask-composite:source-in;
+    mask:
+      radial-gradient(farthest-side, transparent calc(100% - 15px), #000 calc(100% - 14px)),
+      conic-gradient(#000 var(--sweep), transparent 0);
+    mask-composite:intersect;
+  }
+  .js-anim .ring { --sweep:0deg; transition:--sweep 1.5s cubic-bezier(.22,.61,.24,1) .15s; }
+  .js-anim .ring.in { --sweep:360deg; }
+  .ring-mid { position:absolute; inset:0; display:grid; place-content:center; text-align:center; }
+  .ring-num { font-size:46px; font-weight:670; letter-spacing:-.04em; line-height:1; color:var(--risk); }
+  .ring-cap { font-size:11.5px; font-weight:600; letter-spacing:.07em; text-transform:uppercase; color:var(--ink-muted); margin-top:7px; }
+
+  .panel,.tile { background:var(--surface); border:1px solid var(--border); border-radius:16px; box-shadow:var(--lift); position:relative; }
+  .spot::after {
+    content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+    background:radial-gradient(380px circle at var(--glow-x) var(--glow-y), var(--glow), transparent 62%);
+    opacity:0; transition:opacity .35s ease;
+  }
+  .spot:hover::after { opacity:1; }
+
+  .tiles { display:grid; grid-template-columns:repeat(auto-fit,minmax(184px,1fr)); gap:16px; }
+  .tile {
+    padding:22px 24px; text-align:left; font:inherit; color:inherit; cursor:pointer;
+    transition:transform .3s cubic-bezier(.22,.61,.24,1), box-shadow .3s ease;
+  }
+  .tile:hover { transform:translateY(-4px); box-shadow:0 2px 4px rgba(11,11,11,.05),0 16px 34px -8px rgba(11,11,11,.16),0 36px 60px -28px rgba(11,11,11,.18); }
+  .tile:focus-visible { outline:2px solid var(--ink); outline-offset:3px; }
+  .tile.is-risk { background:var(--risk-wash); border-color:rgba(208,59,59,.32); }
+  .tile-label { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:545; color:var(--ink-2); }
+  .tile-value { font-size:44px; font-weight:655; letter-spacing:-.035em; line-height:1; margin-top:12px; }
+  .tile.is-risk .tile-value { color:var(--risk); }
+  .tile-foot { font-size:12.5px; color:var(--ink-muted); margin-top:8px; display:flex; align-items:center; gap:6px; }
+  .tile-go { opacity:0; transform:translateX(-4px); transition:opacity .25s ease, transform .25s ease; }
+  .tile:hover .tile-go { opacity:1; transform:none; }
+
+  .story { display:grid; grid-template-columns:.92fr 1.08fr; gap:60px; align-items:start; margin-top:40px; }
+  .story-visual { position:sticky; top:116px; }
+  .step { min-height:78vh; display:flex; flex-direction:column; justify-content:center; max-width:42ch; }
+  .step-eyebrow { font-size:12px; font-weight:630; letter-spacing:.09em; text-transform:uppercase; margin-bottom:15px; color:var(--risk); }
+  .step-eyebrow.warning { color:var(--warn-ink); }
+  .step-eyebrow.neutral { color:var(--ink-muted); }
+  .step h2 { font-size:clamp(25px,3.2vw,37px); font-weight:645; letter-spacing:-.029em; line-height:1.15; margin:0 0 17px; }
+  .step p { font-size:17.5px; color:var(--ink-2); margin:0; }
+  .js-anim .step { opacity:.22; transition:opacity .55s ease; }
+  .js-anim .step.live { opacity:1; }
+
+  .chart-card { padding:26px 28px 18px; }
+  .chart-cap { font-size:12.5px; color:var(--ink-muted); margin:2px 0 16px; min-height:1.4em; }
+  svg { display:block; width:100%; height:auto; overflow:visible; }
+  .bar-label { font-size:13px; fill:var(--ink-2); transition:fill .45s ease; }
+  .bar-tick { font-size:12px; fill:var(--ink-muted); font-variant-numeric:tabular-nums; }
+  .seg-label { font-size:11.5px; font-weight:655; fill:var(--seg-ink); font-variant-numeric:tabular-nums; }
+  .row { transition:opacity .5s ease; }
+  .row.dim { opacity:.2; }
+  .row.dim .bar-label { fill:var(--ink-muted); }
+  .js-anim .bar { transform:scaleX(0); transform-origin:240px 0; transition:transform .75s cubic-bezier(.22,.61,.24,1); }
+  .js-anim .in .bar { transform:scaleX(1); }
+  .js-anim .seg-label { opacity:0; transition:opacity .3s ease-out .5s; }
+  .js-anim .in .seg-label { opacity:1; }
+
+  section { padding:8px 0; }
+  .sec-head { display:flex; align-items:baseline; justify-content:space-between; gap:20px; margin-bottom:18px; flex-wrap:wrap; }
+  h3 { font-size:20px; font-weight:625; letter-spacing:-.018em; margin:0; }
+  .sec-note { color:var(--ink-muted); font-size:13px; }
+  .legend { display:flex; gap:18px; flex-wrap:wrap; }
+  .legend span { display:flex; align-items:center; gap:7px; font-size:12.5px; color:var(--ink-2); }
+
+  .risk-item { padding:20px 24px; display:flex; gap:16px; align-items:flex-start; border-bottom:1px solid var(--grid); }
+  .risk-item:last-child { border-bottom:none; }
+  .risk-name { font-weight:590; font-size:15px; }
+  .risk-body { flex:1; min-width:0; }
+  .risk-finding { color:var(--ink-2); font-size:14.5px; margin-top:3px; }
+  .cat { font-size:12.5px; color:var(--ink-muted); margin-top:5px; }
+  .chip {
+    display:inline-flex; align-items:center; gap:5px; flex:none; font-size:10.5px; font-weight:665;
+    letter-spacing:.045em; text-transform:uppercase; padding:4px 9px; border-radius:999px; margin-top:2px; white-space:nowrap;
+  }
+  .chip-risk { background:rgba(208,59,59,.13); color:var(--risk); }
+  .chip-warning { background:rgba(250,178,25,.18); color:var(--warn-ink); }
+  .chip-info { background:rgba(137,135,129,.15); color:var(--ink-2); }
+
+  .filters { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:14px; }
+  .fbtn {
+    font:inherit; font-size:13px; font-weight:535; padding:7px 15px; border-radius:999px; cursor:pointer;
+    background:var(--surface); color:var(--ink-2); border:1px solid var(--border); transition:background .15s ease,color .15s ease;
+  }
+  .fbtn:hover { background:var(--grid); }
+  .fbtn[aria-pressed="true"] { background:var(--ink); color:var(--surface); border-color:var(--ink); }
+  .search {
+    font:inherit; font-size:13px; padding:7px 13px; border-radius:9px; border:1px solid var(--border);
+    background:var(--surface); color:var(--ink); margin-left:auto; min-width:230px;
+  }
+  .tbl-scroll { overflow-x:auto; view-transition-name:findings-table; }
+  table { width:100%; border-collapse:collapse; font-size:14px; }
+  th {
+    text-align:left; font-weight:570; font-size:11.5px; color:var(--ink-muted); text-transform:uppercase;
+    letter-spacing:.05em; padding:13px 18px; border-bottom:1px solid var(--axis); white-space:nowrap;
+  }
+  td { padding:13px 18px; border-bottom:1px solid var(--grid); vertical-align:top; }
+  tr:last-child td { border-bottom:none; }
+  td.obj { font-weight:550; white-space:nowrap; }
+  td.mod { color:var(--ink-muted); font-size:13px; white-space:nowrap; }
+  .empty { padding:34px 18px; text-align:center; color:var(--ink-muted); font-size:14px; }
+
+  footer { margin-top:34px; padding:34px 0 90px; border-top:1px solid var(--border); color:var(--ink-muted); font-size:13px; line-height:1.75; }
+  code { font-family:ui-monospace,"Cascadia Code",Consolas,monospace; font-size:12.5px; }
+
+  .js-anim .reveal { opacity:0; transform:scale(.972) translateY(16px); transition:opacity .6s ease-out, transform .6s cubic-bezier(.22,.61,.24,1); }
+  .js-anim .reveal.in { opacity:1; transform:none; }
+
+  @media (max-width:940px) {
+    .hero { grid-template-columns:1fr; gap:34px; }
+    .story { grid-template-columns:1fr; gap:24px; }
+    .story-visual { position:sticky; top:108px; order:-1; }
+    .step { min-height:62vh; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior:auto; }
+    .progress { display:none; }
+    .js-anim .reveal, .js-anim .reveal.in { opacity:1 !important; transform:none !important; transition:none !important; }
+    .js-anim .bar { transform:scaleX(1) !important; transition:none !important; }
+    .js-anim .seg-label, .js-anim .step { opacity:1 !important; transition:none !important; }
+    .js-anim .ring { --sweep:360deg !important; transition:none !important; }
+    .row.dim { opacity:1 !important; }
+    .strip, .tile, body::before { transition:none !important; }
+    .tile:hover { transform:none; }
+  }
+  @media print {
+    .sticky, .filters, .progress { display:none !important; }
+    body::before { display:none !important; }
+    body { background:#fff !important; }
+    .js-anim .reveal, .reveal { opacity:1 !important; transform:none !important; }
+    .js-anim .bar { transform:scaleX(1) !important; }
+    .js-anim .seg-label, .js-anim .step { opacity:1 !important; }
+    .js-anim .ring { --sweep:360deg !important; }
+    .row.dim { opacity:1 !important; }
+    .story { display:block; }
+    .story-visual { position:static; }
+    .step { min-height:0; padding:26px 0; break-inside:avoid; }
+    .panel, .tile { box-shadow:none !important; break-inside:avoid; }
+    tr { break-inside:avoid; }
+  }
+</style>
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="sticky" id="sticky">
+  <div class="sticky-inner">
+    <span class="sticky-title">EntraScope</span>
+    <span>contoso-demo.onmicrosoft.com</span>
+  </div>
+  <div class="strip" id="strip"><div class="strip-inner">
+    <button class="s-item risk" data-jump="Risk"><i class="dot" style="background:var(--risk)"></i><b>10</b> Risk</button>
+    <button class="s-item" data-jump="Warning"><i class="dot" style="background:var(--warning)"></i><b>7</b> Warning</button>
+    <button class="s-item" data-jump="Info"><i class="dot" style="background:var(--info)"></i><b>14</b> Info</button>
+    <span class="s-total">31 findings &middot; 8 of 8 checks</span>
+  </div></div>
+</div>
+<div class="wrap">
+  <header class="hero">
+    <div>
+      <div class="eyebrow">Identity posture &middot; 21 August 2026</div>
+      <h1>10 findings need attention now.</h1>
+      <p class="hero-sub">Each one is exploitable as the tenant stands today — not a theoretical weakness or a future concern.</p>
+    </div>
+    <div class="ring-wrap reveal">
+      <div class="ring" style="--risk-deg:116.13deg; --warn-deg:197.42deg" aria-hidden="true"></div>
+      <div class="ring-mid">
+        <div class="ring-num">32%</div>
+        <div class="ring-cap">At risk</div>
+      </div>
+    </div>
+    <div class="hero-meta">
+      <span><b>Tenant</b> contoso-demo.onmicrosoft.com</span>
+      <span><b>Completed</b> 20:11</span>
+      <span><b>Coverage</b> 8 of 8 checks</span>
+      <span><b>Access used</b> read-only</span>
+    </div>
+  </header>
+  <section class="reveal" id="tiles-section"><div class="tiles">
+    <button class="tile is-risk spot" data-jump="Risk">
+      <div class="tile-label">Risk</div>
+      <div class="tile-value">10</div>
+      <div class="tile-foot">Exploitable today <span class="tile-go">&rarr;</span></div>
+    </button>
+    <button class="tile spot" data-jump="Warning">
+      <div class="tile-label">Warning</div>
+      <div class="tile-value">7</div>
+      <div class="tile-foot">Drifting toward risk <span class="tile-go">&rarr;</span></div>
+    </button>
+    <button class="tile spot" data-jump="Info">
+      <div class="tile-label">Info</div>
+      <div class="tile-value">14</div>
+      <div class="tile-foot">Inventory, no defect <span class="tile-go">&rarr;</span></div>
+    </button>
+    <button class="tile spot" data-jump="all">
+      <div class="tile-label">Total findings</div>
+      <div class="tile-value">31</div>
+      <div class="tile-foot">Across 8 checks <span class="tile-go">&rarr;</span></div>
+    </button>
+  </div></section>
+  <div class="story">
+    <div class="story-steps">
+      <div class="step" data-key="PrivilegedAccess" data-tone="risk" data-cap="Privileged Access holds 4 of the 10 Risk findings.">
+        <div class="step-eyebrow">Where it concentrates</div>
+        <h2>4 of your 10 risk findings trace back to one check.</h2>
+        <p>Accounts hold privileged roles around the clock instead of activating them when needed. Standing admin rights are the biggest multiplier on what a single phished account can do.</p>
+      </div>
+      <div class="step" data-key="WorkloadIdentity" data-tone="risk" data-cap="Workload identity holds 3 Risk finding(s).">
+        <div class="step-eyebrow">Machine accounts</div>
+        <h2>3 applications can act on your directory with no person involved.</h2>
+        <p>Applications have no multi-factor authentication, no manager, and no leaver process. Nobody offboards an application.</p>
+      </div>
+      <div class="step" data-key="DormantAccount" data-tone="warning" data-cap="1 dormant account(s) carry admin rights.">
+        <div class="step-eyebrow warning">Unwatched</div>
+        <h2>One administrator account hasn&#39;t been touched in 147 days — and still works.</h2>
+        <p>Dormant admin accounts are attacker-preferred precisely because nobody would notice the login.</p>
+      </div>
+      <div class="step" data-key="all" data-tone="neutral" data-cap="All 8 checks reported; nothing was skipped.">
+        <div class="step-eyebrow neutral">Coverage</div>
+        <h2>All 8 checks completed.</h2>
+        <p>The 14 informational findings are inventory, not problems — the roles, groups, policies and attributes examined and found sound. This is what a clean result looks like.</p>
+      </div>
+    </div>
+    <div class="story-visual"><div class="panel chart-card spot reveal">
+      <div class="sec-head" style="margin-bottom:6px"><h3>Findings by check</h3>
+        <div class="legend"><span><i class="dot" style="background:var(--risk)"></i>Risk</span>
+        <span><i class="dot" style="background:var(--warning)"></i>Warning</span>
+        <span><i class="dot" style="background:var(--info)"></i>Info</span></div></div>
+      <div class="chart-cap" id="chart-cap">8 checks, 31 findings.</div>
+<svg viewBox="0 0 760 320" role="img" aria-label="Findings by check, segmented by severity.">
+  <g stroke="var(--grid)" stroke-width="1">
+    <line x1="370" y1="6" x2="370" y2="286" />
+    <line x1="500" y1="6" x2="500" y2="286" />
+    <line x1="630" y1="6" x2="630" y2="286" />
+    <line x1="760" y1="6" x2="760" y2="286" />
+  </g>
+  <line x1="240" y1="6" x2="240" y2="286" stroke="var(--axis)" stroke-width="1" />
+  <g class="row" data-key="PrivilegedAccess">
+    <text class="bar-label" x="228" y="29" text-anchor="end">Privileged access</text>
+    <g class="bar">
+      <rect x="240" y="14" width="258" height="21" rx="4" fill="var(--risk)" />
+      <rect x="500" y="14" width="258" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="369" y="29" text-anchor="middle">4</text>
+    <text class="seg-label" x="629" y="29" text-anchor="middle">4</text>
+  </g>
+  <g class="row" data-key="WorkloadIdentity">
+    <text class="bar-label" x="228" y="64" text-anchor="end">Workload identity</text>
+    <g class="bar">
+      <rect x="240" y="49" width="193" height="21" rx="4" fill="var(--risk)" />
+      <rect x="435" y="49" width="63" height="21" rx="4" fill="var(--warning)" />
+      <rect x="500" y="49" width="63" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="336.5" y="64" text-anchor="middle">3</text>
+    <text class="seg-label" x="466.5" y="64" text-anchor="middle" fill="#5c3e00">1</text>
+    <text class="seg-label" x="531.5" y="64" text-anchor="middle">1</text>
+  </g>
+  <g class="row" data-key="DormantAccount">
+    <text class="bar-label" x="228" y="99" text-anchor="end">Dormant accounts</text>
+    <g class="bar">
+      <rect x="240" y="84" width="63" height="21" rx="4" fill="var(--risk)" />
+      <rect x="305" y="84" width="63" height="21" rx="4" fill="var(--warning)" />
+      <rect x="370" y="84" width="63" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="271.5" y="99" text-anchor="middle">1</text>
+    <text class="seg-label" x="336.5" y="99" text-anchor="middle" fill="#5c3e00">1</text>
+    <text class="seg-label" x="401.5" y="99" text-anchor="middle">1</text>
+  </g>
+  <g class="row" data-key="GuestLifecycle">
+    <text class="bar-label" x="228" y="134" text-anchor="end">Guest lifecycle</text>
+    <g class="bar">
+      <rect x="240" y="119" width="63" height="21" rx="4" fill="var(--risk)" />
+      <rect x="305" y="119" width="63" height="21" rx="4" fill="var(--warning)" />
+      <rect x="370" y="119" width="63" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="271.5" y="134" text-anchor="middle">1</text>
+    <text class="seg-label" x="336.5" y="134" text-anchor="middle" fill="#5c3e00">1</text>
+    <text class="seg-label" x="401.5" y="134" text-anchor="middle">1</text>
+  </g>
+  <g class="row" data-key="RoleAssignableGroup">
+    <text class="bar-label" x="228" y="169" text-anchor="end">Role-assignable groups</text>
+    <g class="bar">
+      <rect x="240" y="154" width="63" height="21" rx="4" fill="var(--risk)" />
+      <rect x="305" y="154" width="63" height="21" rx="4" fill="var(--warning)" />
+      <rect x="370" y="154" width="63" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="271.5" y="169" text-anchor="middle">1</text>
+    <text class="seg-label" x="336.5" y="169" text-anchor="middle" fill="#5c3e00">1</text>
+    <text class="seg-label" x="401.5" y="169" text-anchor="middle">1</text>
+  </g>
+  <g class="row" data-key="AdministrativeUnit">
+    <text class="bar-label" x="228" y="204" text-anchor="end">Administrative units</text>
+    <g class="bar">
+      <rect x="240" y="189" width="63" height="21" rx="4" fill="var(--warning)" />
+      <rect x="305" y="189" width="128" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="271.5" y="204" text-anchor="middle" fill="#5c3e00">1</text>
+    <text class="seg-label" x="369" y="204" text-anchor="middle">2</text>
+  </g>
+  <g class="row" data-key="ConditionalAccess">
+    <text class="bar-label" x="228" y="239" text-anchor="end">Conditional Access</text>
+    <g class="bar">
+      <rect x="240" y="224" width="63" height="21" rx="4" fill="var(--warning)" />
+      <rect x="305" y="224" width="128" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="271.5" y="239" text-anchor="middle" fill="#5c3e00">1</text>
+    <text class="seg-label" x="369" y="239" text-anchor="middle">2</text>
+  </g>
+  <g class="row" data-key="CustomSecurityAttribute">
+    <text class="bar-label" x="228" y="274" text-anchor="end">Custom security attributes</text>
+    <g class="bar">
+      <rect x="240" y="259" width="63" height="21" rx="4" fill="var(--warning)" />
+      <rect x="305" y="259" width="128" height="21" rx="4" fill="var(--info)" />
+    </g>
+    <text class="seg-label" x="271.5" y="274" text-anchor="middle" fill="#5c3e00">1</text>
+    <text class="seg-label" x="369" y="274" text-anchor="middle">2</text>
+  </g>
+  <g class="bar-tick" text-anchor="middle">
+    <text x="240" y="306">0</text>
+    <text x="370" y="306">2</text>
+    <text x="500" y="306">4</text>
+    <text x="630" y="306">6</text>
+    <text x="760" y="306">8</text>
+  </g>
+</svg>
+
+    </div></div>
+  </div>
+  <section class="reveal" style="margin-top:56px">
+    <div class="sec-head"><h3>What to fix first</h3><div class="sec-note">Highest impact first</div></div>
+    <div class="panel spot">
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">Dana Whitfield</div>
+        <div class="risk-finding">Privileged role &#39;Global Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</div>
+        <div class="cat">PrivilegedAccess &middot; user</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">svc-backup-agent</div>
+        <div class="risk-finding">Privileged role &#39;Exchange Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</div>
+        <div class="cat">PrivilegedAccess &middot; servicePrincipal</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">Priya Raman</div>
+        <div class="risk-finding">Privileged role &#39;Security Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</div>
+        <div class="cat">PrivilegedAccess &middot; user</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">svc-intune-sync</div>
+        <div class="risk-finding">Privileged role &#39;Application Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</div>
+        <div class="cat">PrivilegedAccess &middot; servicePrincipal</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">Northwind Invoice Sync</div>
+        <div class="risk-finding">Admin-consented application permission matches the high-risk list : Directory.ReadWrite.All on Microsoft Graph</div>
+        <div class="cat">WorkloadIdentity &middot; ServicePrincipal</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">Legacy Mail Relay</div>
+        <div class="risk-finding">High-risk delegated permission Mail.Send on Microsoft Graph, admin-consented for ALL users (no per-user prompt)</div>
+        <div class="cat">WorkloadIdentity &middot; ServicePrincipal</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">HR Data Connector</div>
+        <div class="risk-finding">Admin-consented application permission matches the high-risk list : User.ReadWrite.All on Microsoft Graph</div>
+        <div class="cat">WorkloadIdentity &middot; ServicePrincipal</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">Marcus Ellery</div>
+        <div class="risk-finding">PRIVILEGED account dormant for 147 day(s), exceeding the 30 day threshold</div>
+        <div class="cat">DormantAccount &middot; User</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">SG-Helpdesk-Admins</div>
+        <div class="risk-finding">Role-assignable group contains a nested group member &#39;SG-Contractors&#39;, creating an indirect path to the role</div>
+        <div class="cat">RoleAssignableGroup &middot; Group</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-risk">Risk</span><div class="risk-body">
+        <div class="risk-name">j.morales@vendor-example.com</div>
+        <div class="risk-finding">Guest account inactive for 412 day(s), exceeding the 90 day threshold</div>
+        <div class="cat">GuestLifecycle &middot; Guest</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-warning">Warning</span><div class="risk-body">
+        <div class="risk-name">Contract Portal</div>
+        <div class="risk-finding">Client secret expires in 11 day(s), on 2026-09-01</div>
+        <div class="cat">WorkloadIdentity &middot; Application</div>
+      </div></div>
+      <div class="risk-item">
+        <span class="chip chip-warning">Warning</span><div class="risk-body">
+        <div class="risk-name">Tomas Andersson</div>
+        <div class="risk-finding">Account dormant for 168 day(s), exceeding the 90 day threshold</div>
+        <div class="cat">DormantAccount &middot; User</div>
+      </div></div>
+    </div></section>
+  <section class="reveal" id="findings">
+    <div class="sec-head"><h3>Every finding</h3><div class="sec-note">31 findings &middot; identical rows to the CSV export</div></div>
+    <div class="filters">
+      <button class="fbtn" aria-pressed="true" data-sev="all">All 31</button>
+      <button class="fbtn" aria-pressed="false" data-sev="Risk">Risk 10</button>
+      <button class="fbtn" aria-pressed="false" data-sev="Warning">Warning 7</button>
+      <button class="fbtn" aria-pressed="false" data-sev="Info">Info 14</button>
+      <input class="search" type="search" placeholder="Search findings&hellip;" aria-label="Search findings">
+    </div>
+    <div class="panel tbl-scroll spot"><table id="tbl">
+      <thead><tr><th>Severity</th><th>Object</th><th>Check</th><th>Finding</th></tr></thead><tbody>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">Marcus Ellery</td><td class="mod">DormantAccount</td><td>PRIVILEGED account dormant for 147 day(s), exceeding the 30 day threshold</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">j.morales@vendor-example.com</td><td class="mod">GuestLifecycle</td><td>Guest account inactive for 412 day(s), exceeding the 90 day threshold</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">Dana Whitfield</td><td class="mod">PrivilegedAccess</td><td>Privileged role &#39;Global Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">Priya Raman</td><td class="mod">PrivilegedAccess</td><td>Privileged role &#39;Security Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">svc-backup-agent</td><td class="mod">PrivilegedAccess</td><td>Privileged role &#39;Exchange Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">svc-intune-sync</td><td class="mod">PrivilegedAccess</td><td>Privileged role &#39;Application Administrator&#39; is held as a permanent assignment with no matching PIM eligibility</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">SG-Helpdesk-Admins</td><td class="mod">RoleAssignableGroup</td><td>Role-assignable group contains a nested group member &#39;SG-Contractors&#39;, creating an indirect path to the role</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">HR Data Connector</td><td class="mod">WorkloadIdentity</td><td>Admin-consented application permission matches the high-risk list : User.ReadWrite.All on Microsoft Graph</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">Legacy Mail Relay</td><td class="mod">WorkloadIdentity</td><td>High-risk delegated permission Mail.Send on Microsoft Graph, admin-consented for ALL users (no per-user prompt)</td></tr>
+        <tr data-sev="Risk"><td><span class="chip chip-risk">Risk</span></td><td class="obj">Northwind Invoice Sync</td><td class="mod">WorkloadIdentity</td><td>Admin-consented application permission matches the high-risk list : Directory.ReadWrite.All on Microsoft Graph</td></tr>
+        <tr data-sev="Warning"><td><span class="chip chip-warning">Warning</span></td><td class="obj">AU-Manufacturing-EMEA</td><td class="mod">AdministrativeUnit</td><td>Role &#39;User Administrator&#39; is delegated over an administrative unit containing 0 member(s), so the delegation currently grants nothing</td></tr>
+        <tr data-sev="Warning"><td><span class="chip chip-warning">Warning</span></td><td class="obj">CA003 - Block legacy authentication</td><td class="mod">ConditionalAccess</td><td>Enabled policy targets All Users but references only 1 excluded principal, below the recommended two break-glass accounts</td></tr>
+        <tr data-sev="Warning"><td><span class="chip chip-warning">Warning</span></td><td class="obj">svc-attribute-writer</td><td class="mod">CustomSecurityAttribute</td><td>Holds &#39;Attribute Assignment Administrator&#39;, and can therefore influence any Azure ABAC rule built on these attributes</td></tr>
+        <tr data-sev="Warning"><td><span class="chip chip-warning">Warning</span></td><td class="obj">Tomas Andersson</td><td class="mod">DormantAccount</td><td>Account dormant for 168 day(s), exceeding the 90 day threshold</td></tr>
+        <tr data-sev="Warning"><td><span class="chip chip-warning">Warning</span></td><td class="obj">a.okafor@partner-example.com</td><td class="mod">GuestLifecycle</td><td>Guest invitation has been pending acceptance for 96 day(s)</td></tr>
+        <tr data-sev="Warning"><td><span class="chip chip-warning">Warning</span></td><td class="obj">SG-Tier0-Admins</td><td class="mod">RoleAssignableGroup</td><td>Role-assignable group has no owner, so nobody is accountable for reviewing its membership</td></tr>
+        <tr data-sev="Warning"><td><span class="chip chip-warning">Warning</span></td><td class="obj">Contract Portal</td><td class="mod">WorkloadIdentity</td><td>Client secret expires in 11 day(s), on 2026-09-01</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">AU-Executive</td><td class="mod">AdministrativeUnit</td><td>Restricted management administrative unit - tenant-wide administrators cannot manage the objects inside it</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">AU-Retail-NA</td><td class="mod">AdministrativeUnit</td><td>Administrative unit with 214 member(s) and 2 scoped role assignment(s)</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">CA007 - Require compliant device</td><td class="mod">ConditionalAccess</td><td>Policy is in Report-only state and is not enforcing any control</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Conditional Access policy states</td><td class="mod">ConditionalAccess</td><td>14 policy/policies total: 9 On, 3 Report-only, 2 Off</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">EngineeringClearance</td><td class="mod">CustomSecurityAttribute</td><td>Attribute set containing 3 attribute definition(s)</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">EngineeringClearance_Level</td><td class="mod">CustomSecurityAttribute</td><td>Custom security attribute definition (active, type Integer)</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Dormant account summary</td><td class="mod">DormantAccount</td><td>2 of 148 member account(s) are dormant, 1 of them privileged</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Guest population summary</td><td class="mod">GuestLifecycle</td><td>87 guest account(s) present, 31 exceeding the 90 day inactivity threshold</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Helpdesk Operators</td><td class="mod">PrivilegedAccess</td><td>Standing assignment of non-privileged role</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Marta Lindqvist</td><td class="mod">PrivilegedAccess</td><td>Privileged role &#39;User Administrator&#39; is currently active and backed by a PIM eligibility (consistent with a PIM activation)</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Reporting Reader</td><td class="mod">PrivilegedAccess</td><td>Custom role definition with 6 permission(s), 0 of them write actions, 2 assignment(s)</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Tenant Auditor</td><td class="mod">PrivilegedAccess</td><td>Custom role definition with 11 permission(s), 3 of them write actions, 1 assignment(s)</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">SG-Tier0-Admins</td><td class="mod">RoleAssignableGroup</td><td>Role-assignable group with 4 member(s): 4 user(s), 0 nested group(s)</td></tr>
+        <tr data-sev="Info"><td><span class="chip chip-info">Info</span></td><td class="obj">Tenant delegated grant summary</td><td class="mod">WorkloadIdentity</td><td>214 delegated permission grant(s) present, 38 consented tenant-wide</td></tr>
+      </tbody></table>
+      <div class="empty" id="empty" hidden>No findings match this filter.</div>
+    </div></section>
+  <footer>
+    Generated by <code>entrascope.ps1</code> &mdash; a read-only audit.
+    No object in this tenant was created, modified or deleted.<br>
+    This file contains real directory data. Treat it as sensitive: it is a map of who holds privilege.
+  </footer>
+</div>
+<script>
+document.documentElement.classList.add('js-anim');
+
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const $  = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+
+/* Reveals replay in both directions, so a second pass down the page is as alive as the first. */
+const revealTargets = $$('.reveal');
+if (reduced || !('IntersectionObserver' in window)) {
+  revealTargets.forEach(el => el.classList.add('in'));
+} else {
+  const io = new IntersectionObserver(es => {
+    es.forEach(e => e.target.classList.toggle('in', e.isIntersecting));
+  }, { rootMargin: '0px 0px -10% 0px', threshold: .12 });
+  revealTargets.forEach(el => io.observe(el));
+}
+
+/* The condensed stat strip appears exactly as the full tiles leave the viewport. */
+const strip = $('#strip');
+const tilesSection = $('#tiles-section');
+if (strip && tilesSection && 'IntersectionObserver' in window) {
+  new IntersectionObserver(([e]) => strip.classList.toggle('show', !e.isIntersecting),
+    { rootMargin: '-56px 0px 0px 0px', threshold: 0 }).observe(tilesSection);
+}
+const sticky = $('#sticky');
+const onScroll = () => sticky.classList.toggle('stuck', scrollY > 90);
+addEventListener('scroll', onScroll, { passive: true });
+onScroll();
+
+/* Scrollytelling: whichever narrative step is in the centre band drives the pinned chart. */
+const steps = $$('.step');
+const rows  = $$('.row');
+const cap   = $('#chart-cap');
+const moods = { risk: '208,59,59', warning: '250,178,25', neutral: '42,120,214' };
+
+function setStep(step) {
+  const key = step.dataset.key;
+  steps.forEach(s => s.classList.toggle('live', s === step));
+  rows.forEach(r => r.classList.toggle('dim', key !== 'all' && r.dataset.key !== key));
+  if (cap) cap.textContent = step.dataset.cap || '';
+  document.documentElement.style.setProperty('--mood', moods[step.dataset.tone] || moods.neutral);
+}
+
+if (steps.length) {
+  if (reduced || !('IntersectionObserver' in window)) {
+    steps.forEach(s => s.classList.add('live'));
+    rows.forEach(r => r.classList.remove('dim'));
+  } else {
+    /* rootMargin crops the observer to roughly the centre 10% of the screen, so exactly one
+       step is current at a time and the chart never flickers between two of them. */
+    const stepObserver = new IntersectionObserver(entries => {
+      entries.forEach(entry => { if (entry.isIntersecting) setStep(entry.target); });
+    }, { rootMargin: '-45% 0px -45% 0px', threshold: 0 });
+    steps.forEach(s => stepObserver.observe(s));
+    setStep(steps[0]);
+  }
+}
+
+/* Cursor spotlight across the window faces. Pointer-fine only - meaningless on touch. */
+if (!reduced && matchMedia('(pointer: fine)').matches) {
+  $$('.spot').forEach(el => {
+    el.addEventListener('pointermove', ev => {
+      const r = el.getBoundingClientRect();
+      el.style.setProperty('--glow-x', ((ev.clientX - r.left) / r.width  * 100) + '%');
+      el.style.setProperty('--glow-y', ((ev.clientY - r.top)  / r.height * 100) + '%');
+    }, { passive: true });
+  });
+}
+
+/* Findings table: filter + search, morphing between states where the browser supports it. */
+const trs    = $$('#tbl tbody tr');
+const fbtns  = $$('.fbtn');
+const search = $('.search');
+const empty  = $('#empty');
+let severity = 'all';
+
+function paint() {
+  const q = search ? search.value.trim().toLowerCase() : '';
+  let shown = 0;
+  trs.forEach(r => {
+    const show = (severity === 'all' || r.dataset.sev === severity) &&
+                 (!q || r.textContent.toLowerCase().includes(q));
+    r.hidden = !show;
+    if (show) shown++;
+  });
+  if (empty) empty.hidden = shown > 0;
+  fbtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.sev === severity)));
+}
+
+function setSeverity(sev) {
+  severity = sev;
+  /* startViewTransition morphs surviving rows into their new positions instead of repainting.
+     Progressive enhancement: without it, the update is simply instant. */
+  if (document.startViewTransition && !reduced) document.startViewTransition(paint);
+  else paint();
+}
+
+fbtns.forEach(b => b.addEventListener('click', () => setSeverity(b.dataset.sev)));
+if (search) search.addEventListener('input', paint);
+
+/* Tiles and strip chips anchor into the findings table, pre-filtered. */
+$$('[data-jump]').forEach(el => {
+  el.addEventListener('click', () => {
+    setSeverity(el.dataset.jump);
+    const target = $('#findings');
+    if (target) target.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+  });
+});
+</script>
+</body>
+</html>

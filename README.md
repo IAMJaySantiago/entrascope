@@ -1,0 +1,326 @@
+# EntraScope
+
+A read-only PowerShell audit tool that reports on governance and security posture in a Microsoft Entra ID tenant. It answers the questions an identity security review actually asks — who holds standing privilege, which apps can act on the whole directory, which guests were never offboarded — and produces evidence you can hand to an auditor.
+
+**It never writes to your tenant.** Every Graph call goes through a single wrapper that hard-codes the `GET` verb, so there is no code path capable of creating, modifying or deleting anything.
+
+---
+
+## The problem this solves
+
+Entra ID governance drifts quietly. Nothing breaks, no alert fires, and the tenant gets less defensible every month:
+
+- An admin is granted Global Administrator "temporarily" during an incident, and keeps it for two years.
+- A vendor's guest account outlives the contract by eighteen months.
+- An integration is consented `Directory.ReadWrite.All` in 2023 and nobody can now say what it does.
+- A Conditional Access policy targets All Users with no break-glass exclusion — one bad grant control from locking out the entire organisation.
+- A departed engineer's admin account sits unused and unmonitored, which is exactly what makes it attractive.
+
+Each is individually findable in the portal. Collectively they are not, because they live across seven different blades and none of them raise a flag on their own. This tool reads all of it in one pass and reports it by severity.
+
+The output is designed for three audiences: a **console report** for the person doing the review, **timestamped CSVs** for evidence and trending, and an **HTML dashboard** written for whoever has to approve the remediation.
+
+---
+
+## The dashboard
+
+![EntraScope dashboard](docs/dashboard.png)
+
+Every run also writes a self-contained `dashboard-<timestamp>.html`. Open it with `-OpenDashboard` and it launches in your browser.
+
+> **Try it without a tenant.** [`docs/demo-dashboard.html`](docs/demo-dashboard.html) is a complete working dashboard built from fabricated data — download it and open it locally. Every name in it is invented; no tenant was ever queried.
+
+It is built for a CSO or VP of IT who has ninety seconds. The headline number is the count of findings that are exploitable *today*. Four large statements — computed from the findings, never hardcoded — explain what the data means in consequence terms rather than mechanism terms. A pinned chart stays on screen while those statements scroll past, dimming every check except the one being discussed. Below that sit the prioritised fix list and the full filterable table.
+
+- **Self-contained.** No CDN, no external font, no network request of any kind. It works offline, survives being emailed, and a security report that phones home when opened is a contradiction in terms.
+- **Every tenant string is HTML-encoded.** Entra display names are attacker-influenceable; pasting one unencoded into a report builds stored XSS aimed at the administrator reading it.
+- **No figure ever animates upward.** Bars grow and the ring sweeps, but every number is correct on the first frame. A report that shows "0 findings need attention" for even half a second is a report that lied.
+- **Degrades completely.** `prefers-reduced-motion` stops all animation, print flattens it to a linear document, and with JavaScript blocked the full report is still visible — nothing is hidden by default and revealed by script.
+- **Never implies coverage it didn't earn.** If a module fails, the coverage statement names it and says to treat its absence as unknown rather than clear.
+
+Modern Chromium browsers get scroll-driven CSS animation, View Transitions on the table filter, and a `@property`-driven conic sweep. Firefox and Safari render a complete, static version.
+
+---
+
+## What it checks
+
+| # | Module | What it surfaces |
+|---|---|---|
+| 1 | **Privileged access hygiene** | Every active directory role assignment, cross-referenced against PIM eligibility schedules. Flags privileged roles held permanently rather than activated through PIM. Inventories custom role definitions and their assignment scope. |
+| 2 | **Role-assignable group integrity** | Groups that can carry directory roles. Flags dynamic membership (attribute edit → admin rights), nested group members (hidden privilege path), and groups with no owner. |
+| 3 | **Administrative unit scoping** | AUs, their scoped role assignments and member counts. Flags admin rights delegated over empty AUs, and reports restricted-management AUs. |
+| 4 | **Guest / external identity lifecycle** | B2B guests with creation date and last sign-in. Flags guests inactive past a threshold, guests who never signed in, and invitations left pending. |
+| 5 | **Workload identity / app permission risk** | Admin-consented **application** permissions, tenant-wide **delegated** grants, and app credentials nearing expiry. Flags anything matching a configurable high-risk scope list. |
+| 6 | **Conditional Access posture** | Policy counts by state (On / Report-only / Off). Flags enabled policies targeting All Users with no exclusions, and policies whose exclusions are too thin to be a reliable break-glass path. |
+| 7 | **Custom security attributes** | Attribute sets and definitions, plus who holds Attribute Definition Administrator and Attribute Assignment Administrator — roles that indirectly control Azure ABAC access decisions. |
+| 8 | **Dormant account signal** | Member accounts past a sign-in threshold, with a **tighter threshold applied to privileged accounts**, including privilege inherited through role-assignable group membership. |
+
+Every module returns the same object shape — `Category`, `Severity`, `ObjectName`, `ObjectType`, `Finding`, `Detail`, `ObjectId`, `DetectedUtc` — and every module runs independently. If one fails, the rest still report.
+
+Severity means:
+
+- **Risk** — exploitable as it stands today.
+- **Warning** — drift that becomes risk if left alone.
+- **Info** — inventory, no defect implied.
+
+---
+
+## Sample output
+
+![EntraScope console output](docs/terminal.png)
+
+Fabricated data — no real tenant is represented here. The full transcript is at [`docs/demo-console.txt`](docs/demo-console.txt), and both demo files are regenerated by [`tools/New-EntraScopeDemoAsset.ps1`](tools/New-EntraScopeDemoAsset.ps1).
+
+```
+====================================================================================================
+ ENTRASCOPE  /  IDENTITY POSTURE REPORT
+====================================================================================================
+
+----------------------------------------------------------------------------------------------------
+ PrivilegedAccess   [4 finding(s): 2 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Risk     Dana Whitfield                     user               Privileged role 'Global Administrator' is held as a
+                                                               permanent assignment with no matching PIM eligibility
+Risk     svc-backup-agent                   servicePrincipal   Privileged role 'Exchange Administrator' is held as a
+                                                               permanent assignment with no matching PIM eligibility
+Warning  SG-Tier0-Admins                    group              Standing assignment held via a role-assignable group
+                                                               with no owner
+Info     Priya Raman                        user               Privileged role 'Security Administrator' is currently
+                                                               active and backed by a PIM eligibility (consistent with
+                                                               a PIM activation)
+
+----------------------------------------------------------------------------------------------------
+ WorkloadIdentity   [2 finding(s): 1 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Risk     Legacy Mail Relay                  ServicePrincipal   High-risk delegated permission Mail.Send on Microsoft
+                                                               Graph, admin-consented for ALL users (no per-user
+                                                               prompt)
+Warning  HR Data Connector                  Application        Client secret expires in 11 day(s), on 2026-09-01
+
+====================================================================================================
+ TOTAL: 6 finding(s)
+   Risk    : 3
+   Warning : 2
+   Info    : 1
+====================================================================================================
+```
+
+Risk lines print red, Warning yellow, Info grey.
+
+The run also writes two CSVs to `/output`:
+
+`findings-20260821-143012.csv` — one row per finding, with evidence:
+
+```csv
+"Category","Severity","ObjectName","ObjectType","Finding","Detail","ObjectId","DetectedUtc"
+"PrivilegedAccess","Risk","Dana Whitfield","user","Privileged role 'Global Administrator' is held as a permanent assignment with no matching PIM eligibility","Role=Global Administrator; RoleTemplateId=62e90394-69f5-4237-9190-012177145e10; Scope=tenant-wide; PimEligibility=none","1111...","2026-08-21T14:30:12Z"
+```
+
+`summary-20260821-143012.csv` — counts per category and severity, for trending:
+
+```csv
+"Category","Severity","FindingCount","RunTimestamp"
+"ConditionalAccess","Risk","1","20260821-143012"
+"ConditionalAccess","Warning","1","20260821-143012"
+"PrivilegedAccess","Risk","2","20260821-143012"
+"WorkloadIdentity","Risk","2","20260821-143012"
+```
+
+Keep the summaries and you have a defensible record of posture improving or degrading over time.
+
+---
+
+## Prerequisites
+
+- **PowerShell 7.0 or later**
+- **Microsoft.Graph.Authentication** module (`Install-Module Microsoft.Graph.Authentication`)
+- An Entra ID account with sufficient read rights — **Global Reader** covers modules 1–6 and 8
+
+No other dependencies. The tool deliberately does not take a dependency on the full `Microsoft.Graph` cmdlet set, because every call goes through one hand-rolled request wrapper instead.
+
+### Graph scopes requested, and why
+
+Every scope below was verified against the Permissions table of the specific Graph API that needs it — several are not the obvious choice. **The tool requests only the scopes the modules you select actually need**, so running one module does not force consent to all nine.
+
+| Scope | Why it is needed |
+|---|---|
+| `RoleManagement.Read.Directory` | Directory role assignments and definitions — and, less obviously, administrative unit **scoped** role members, which are role data despite living under an AU. |
+| `RoleEligibilitySchedule.Read.Directory` | PIM eligibility schedules. `RoleManagement.Read.Directory` does **not** cover these on its own, and without them module 1's cross-reference cannot run. |
+| `Group.Read.All` | Role-assignable groups, their membership rules, members and owners. |
+| `AdministrativeUnit.Read.All` | Administrative unit objects and their members. |
+| `User.Read.All` | User objects, `userType`, creation date, `externalUserState`. |
+| `AuditLog.Read.All` | **Required for `signInActivity`.** `User.Read.All` alone returns users with the sign-in field empty, and the failure is silent — a genuinely nasty trap. |
+| `Application.Read.All` | App registrations, service principals, and admin-consented application permissions. |
+| `Policy.Read.All` | Conditional Access policies. The only permission that reads them; there is no narrower option. |
+| `CustomSecAttributeDefinition.Read.All` | Attribute sets and custom security attribute definitions. |
+| `Directory.Read.All` | **Module 5 only.** Tenant-wide delegated permission grants (`/oauth2PermissionGrants`) cannot be read with anything narrower — Graph's only alternative is `DelegatedPermissionGrant.ReadWrite.All`, a *write* scope this tool will not request. Broad, but strictly read-only, and requested only when module 5 runs. |
+
+### Two permission traps worth knowing
+
+**Custom security attributes (module 7) need a directory role, not just a scope.** By design, Global Administrator has *no* access to read them. The signed-in account must also hold **Attribute Definition Reader** or **Attribute Definition Administrator**. Without it the module returns HTTP 403 even though consent succeeded — so the tool catches that specific failure and explains it rather than reporting a generic error.
+
+**`signInActivity` needs an Entra ID P1 or P2 licence.** Where it is unavailable, modules 4 and 8 retry without it, still report account inventory, and state plainly that staleness could not be assessed. A report that admits what it could not check is trustworthy; one that quietly omits it is not.
+
+---
+
+## How to run
+
+```bash
+git clone <your-repo-url>
+```
+
+Run everything:
+
+```bash
+pwsh ./entrascope.ps1
+```
+
+Run selected modules — which also narrows the consent request:
+
+```bash
+pwsh ./entrascope.ps1 -Module PrivilegedAccess,ConditionalAccess
+```
+
+Console only, no files written:
+
+```bash
+pwsh ./entrascope.ps1 -SkipCsvExport
+```
+
+Any single module can also be run on its own after connecting:
+
+```bash
+pwsh -c "Import-Module ./src/EntraScope.psd1; Connect-EntraScopeGraph -Module GuestLifecycle; Get-EntraScopeGuestLifecycle -StaleDayThreshold 60"
+```
+
+A browser window opens for interactive sign-in. There is no unattended mode — see below.
+
+### If sign-in says "That Microsoft account doesn't exist"
+
+On Windows the Graph SDK defaults to **WAM** (Web Account Manager), the OS account broker. WAM often routes a work/school account into the *personal* Microsoft account flow, which then reports that the account doesn't exist — because as a personal account, it doesn't. The account is fine; the broker asked the wrong identity provider.
+
+Use device code sign-in, which bypasses the broker:
+
+```bash
+./entrascope.ps1 -UseDeviceCode
+```
+
+You get a code to enter at `microsoft.com/devicelogin`, where you pick the work account explicitly. This is still interactive delegated auth — same named user, same consent, same sign-in log entry — so the security model is unchanged.
+
+### If module loading fails on a OneDrive-synced profile
+
+If your `Documents` folder is redirected into OneDrive with Files On-Demand, `Install-Module -Scope CurrentUser` can fail with "could not find a part of the path", because directory creation there reports success without persisting. Install to a plain local folder instead:
+
+```bash
+Save-Module -Name Microsoft.Graph.Authentication -Path C:\PSModules
+```
+
+```bash
+[Environment]::SetEnvironmentVariable('PSModulePath','C:\PSModules','User')
+```
+
+Then open a **new** shell — environment variables only apply to processes started after they are set.
+
+---
+
+## Configuration
+
+`config.example.json` is committed with placeholder values. Copy it to `config.json` for your real settings; `config.json` is git-ignored and never committed.
+
+```json
+{
+  "guestStaleDayThreshold": 90,
+  "guestPendingAcceptanceDayThreshold": 30,
+  "dormantDayThreshold": 90,
+  "privilegedDormantDayThreshold": 30,
+  "credentialExpiryWarningDay": 30,
+  "emptyAuMemberThreshold": 0,
+  "outputPath": "./output",
+  "disableWam": false,
+  "openDashboard": false,
+  "highRiskScopePattern": [ "*.ReadWrite.All", "Mail.Send", "..." ],
+  "privilegedRoleTemplateId": [ "62e90394-69f5-4237-9190-012177145e10", "..." ]
+}
+```
+
+The loader prefers `config.json`, falls back to `config.example.json`, and falls back again to parameter defaults — so a fresh clone runs immediately with sensible values, and real thresholds stay on your machine.
+
+**`disableWam`** and **`openDashboard`** describe your machine and your preference rather than the tenant, so they live in config instead of being typed as flags on every run. Set `disableWam` to `true` if you audit a tenant you are not signed into on this workstation — Windows' account broker routes work accounts into the personal-account sign-in flow there, which fails confusingly. Both ship as `false` so a fresh clone changes no persistent SDK setting and opens no browser unasked. The `-DisableWam` and `-OpenDashboard` switches still turn them on for a one-off.
+
+**`highRiskScopePattern`** takes wildcards, because what matters is the *shape* of a permission, not its exact spelling. `*.ReadWrite.All` catches every current and future permission of that form without anyone maintaining a list.
+
+**`privilegedRoleTemplateId`** defines which roles count as tier-0. It lives in config rather than in code for two reasons: Graph's v1.0 `unifiedRoleDefinition` has no `isPrivileged` property (it exists only in beta, and this tool stays on v1.0), and an organisation should be able to add roles it considers privileged without editing PowerShell. These GUIDs are Microsoft's published, tenant-independent role template constants, not tenant data — which is why they can ship in a committed file.
+
+The shipped list covers Global Administrator, Privileged Role Administrator, Privileged Authentication Administrator, Application Administrator, Cloud Application Administrator, Security Administrator, Exchange Administrator, SharePoint Administrator, User Administrator and Helpdesk Administrator.
+
+No tenant name, domain, object ID or user name appears anywhere in the script itself.
+
+---
+
+## Repository layout
+
+```
+entrascope/
+├─ entrascope.ps1      # entry point - the only file you run
+├─ config.example.json               # committed template
+├─ config.json                       # your real values (git-ignored)
+├─ .gitignore
+├─ output/                           # timestamped CSVs (git-ignored)
+└─ src/
+   ├─ EntraScope.psd1         # manifest: PS 7.0 min, one dependency
+   ├─ EntraScope.psm1         # loader
+   ├─ Private/                       # shared helpers, not exported
+   │  ├─ Invoke-EntraScopeGraphRequest.ps1     # GET-only wrapper: paging + 429 retry
+   │  ├─ New-EntraScopeFinding.ps1             # the finding schema
+   │  ├─ Resolve-EntraScopePrincipal.ps1       # GUID -> name, cached
+   │  ├─ ConvertTo-EntraScopeODataLiteral.ps1  # filter escaping
+   │  ├─ Test-EntraScopeHighRiskScope.ps1
+   │  ├─ Get-EntraScopeUserWithSignInActivity.ps1
+   │  ├─ Get-EntraScopeAppRoleFinding.ps1
+   │  ├─ Get-EntraScopeDelegatedGrantFinding.ps1
+   │  └─ Get-EntraScopeAppCredentialFinding.ps1
+   └─ Public/                        # the eight modules, auth, and output
+```
+
+Every source file is heavily commented, and the comments explain **why** a Graph call is shaped the way it is — the API constraints, the permission traps, and the reasoning behind each severity grade — not just what the syntax does.
+
+---
+
+## Design decisions
+
+**Read-only is structural, not a promise.** `Invoke-EntraScopeGraphRequest` has no `-Method` parameter. It hard-codes `GET`. No amount of editing an audit module can produce a write, because no code path exists to express one. There is consequently no `-WhatIf`: there is nothing to preview, and the only rollback ever needed is deleting a CSV.
+
+**Interactive delegated auth only.** `Connect-EntraScopeGraph` exposes no `-ClientSecretCredential`, no `-CertificateThumbprint` and no `-ClientId`. App-only auth would require a stored credential, and a stored credential for a tool that reads the entire directory is a standing liability — it works at 3am, unattended, for whoever holds the file. Every run here is tied to a named human, appears in the sign-in logs as that human, and inherits that human's role limits.
+
+**One module's failure costs one module.** Each module runs inside its own try/catch, and the failure is recorded *as a finding* so it survives into the CSV. Module 5 applies the same isolation internally across its three checks, since it makes the most Graph calls and so has the most ways to partially fail.
+
+**Filtering happens client-side where Graph forces it.** `signInActivity` cannot be filtered alongside any other property — Graph's documentation is explicit about this — so modules 4 and 8 filter `userType` server-side and evaluate staleness in PowerShell. Selecting it also drops the maximum page size from 999 to 500, which the request builder accounts for.
+
+**No dynamic code execution.** Module dispatch uses a hashtable of script blocks, not a command string passed to `Invoke-Expression`. Config values are only ever data passed as parameters, never anything that can execute.
+
+**Input is validated at the boundary.** Thresholds are range-checked, role template IDs are GUID-shape-checked, and the Graph URI builder rejects control characters. The high-risk scope list is matched with `-like` rather than `-match` deliberately: a regex from a config file can be crafted to backtrack catastrophically and hang the script, and `-like` has no such failure mode.
+
+---
+
+## Known limitations
+
+- **PIM activation is inferred, not read directly.** `/roleManagement/directory/roleAssignments` returns every *active* assignment, including PIM activations currently in flight. An active assignment with a matching eligibility is treated as a PIM activation; one without is treated as permanent. That is the right call in the overwhelming majority of cases, but an admin who holds both a permanent assignment *and* an eligibility for the same role will read as PIM-backed.
+- **Module 5 counts referenced principals, not effective ones.** A Conditional Access policy excluding one group counts as one excluded principal regardless of how many accounts that group contains, because group membership can change without the policy changing.
+- **Not tested against a live tenant in this repository's history.** The logic, rendering and CSV export are exercised with synthetic findings; the Graph query shapes are built against the current published API documentation.
+- Modules 4 and 8 require Entra ID P1/P2 for sign-in data, and module 7 requires an attribute-reader directory role, as described above.
+
+---
+
+## Safety summary
+
+| | |
+|---|---|
+| Writes to the tenant | None. `GET` only, enforced structurally. |
+| Credentials stored | None. Interactive sign-in only; no credential parameters exist. |
+| Dynamic code execution | None. No `Invoke-Expression`, no `Add-Type`, no download-and-run. |
+| Destructive operations | None, so no `-WhatIf` is required. |
+| Sensitive output | The CSVs contain real names, UPNs and object IDs. `/output` is git-ignored. Treat the files as a map of who holds privilege — because that is what they are. |

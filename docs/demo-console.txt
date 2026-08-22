@@ -1,0 +1,123 @@
+
+====================================================================================================
+ ENTRASCOPE  /  IDENTITY POSTURE REPORT
+====================================================================================================
+
+----------------------------------------------------------------------------------------------------
+ AdministrativeUnit   [3 finding(s): 0 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Warning  AU-Manufacturing-EMEA              AdministrativeUnit Role 'User Administrator' is delegated over an
+                                                               administrative unit containing 0 member(s), so the
+                                                               delegation currently grants nothing
+Info     AU-Executive                       AdministrativeUnit Restricted management administrative unit - tenant-wide
+                                                               administrators cannot manage the objects inside it
+Info     AU-Retail-NA                       AdministrativeUnit Administrative unit with 214 member(s) and 2 scoped role
+                                                               assignment(s)
+
+----------------------------------------------------------------------------------------------------
+ ConditionalAccess   [3 finding(s): 0 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Warning  CA003 - Block legacy               ConditionalAccessP Enabled policy targets All Users but references only 1
+         authentication                     olicy              excluded principal, below the recommended two
+                                                               break-glass accounts
+Info     CA007 - Require compliant device   ConditionalAccessP Policy is in Report-only state and is not enforcing any
+                                            olicy              control
+Info     Conditional Access policy states   Tenant             14 policy/policies total: 9 On, 3 Report-only, 2 Off
+
+----------------------------------------------------------------------------------------------------
+ CustomSecurityAttribute   [3 finding(s): 0 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Warning  svc-attribute-writer               servicePrincipal   Holds 'Attribute Assignment Administrator', and can
+                                                               therefore influence any Azure ABAC rule built on these
+                                                               attributes
+Info     EngineeringClearance               AttributeSet       Attribute set containing 3 attribute definition(s)
+Info     EngineeringClearance_Level         CustomSecurityAttr Custom security attribute definition (active, type
+                                            ibuteDefinition    Integer)
+
+----------------------------------------------------------------------------------------------------
+ DormantAccount   [3 finding(s): 1 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Risk     Marcus Ellery                      User               PRIVILEGED account dormant for 147 day(s), exceeding the
+                                                               30 day threshold
+Warning  Tomas Andersson                    User               Account dormant for 168 day(s), exceeding the 90 day
+                                                               threshold
+Info     Dormant account summary            Tenant             2 of 148 member account(s) are dormant, 1 of them
+                                                               privileged
+
+----------------------------------------------------------------------------------------------------
+ GuestLifecycle   [3 finding(s): 1 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Risk     j.morales@vendor-example.com       Guest              Guest account inactive for 412 day(s), exceeding the 90
+                                                               day threshold
+Warning  a.okafor@partner-example.com       Guest              Guest invitation has been pending acceptance for 96
+                                                               day(s)
+Info     Guest population summary           Tenant             87 guest account(s) present, 31 exceeding the 90 day
+                                                               inactivity threshold
+
+----------------------------------------------------------------------------------------------------
+ PrivilegedAccess   [8 finding(s): 4 Risk, 0 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Risk     Dana Whitfield                     user               Privileged role 'Global Administrator' is held as a
+                                                               permanent assignment with no matching PIM eligibility
+Risk     Priya Raman                        user               Privileged role 'Security Administrator' is held as a
+                                                               permanent assignment with no matching PIM eligibility
+Risk     svc-backup-agent                   servicePrincipal   Privileged role 'Exchange Administrator' is held as a
+                                                               permanent assignment with no matching PIM eligibility
+Risk     svc-intune-sync                    servicePrincipal   Privileged role 'Application Administrator' is held as a
+                                                               permanent assignment with no matching PIM eligibility
+Info     Helpdesk Operators                 group              Standing assignment of non-privileged role
+Info     Marta Lindqvist                    user               Privileged role 'User Administrator' is currently active
+                                                               and backed by a PIM eligibility (consistent with a PIM
+                                                               activation)
+Info     Reporting Reader                   RoleDefinition     Custom role definition with 6 permission(s), 0 of them
+                                                               write actions, 2 assignment(s)
+Info     Tenant Auditor                     RoleDefinition     Custom role definition with 11 permission(s), 3 of them
+                                                               write actions, 1 assignment(s)
+
+----------------------------------------------------------------------------------------------------
+ RoleAssignableGroup   [3 finding(s): 1 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Risk     SG-Helpdesk-Admins                 Group              Role-assignable group contains a nested group member
+                                                               'SG-Contractors', creating an indirect path to the role
+Warning  SG-Tier0-Admins                    Group              Role-assignable group has no owner, so nobody is
+                                                               accountable for reviewing its membership
+Info     SG-Tier0-Admins                    Group              Role-assignable group with 4 member(s): 4 user(s), 0
+                                                               nested group(s)
+
+----------------------------------------------------------------------------------------------------
+ WorkloadIdentity   [5 finding(s): 3 Risk, 1 Warning]
+----------------------------------------------------------------------------------------------------
+Severity ObjectName                         ObjectType         Finding
+-------- ----------                         ----------         -------
+Risk     HR Data Connector                  ServicePrincipal   Admin-consented application permission matches the
+                                                               high-risk list : User.ReadWrite.All on Microsoft Graph
+Risk     Legacy Mail Relay                  ServicePrincipal   High-risk delegated permission Mail.Send on Microsoft
+                                                               Graph, admin-consented for ALL users (no per-user prompt)
+Risk     Northwind Invoice Sync             ServicePrincipal   Admin-consented application permission matches the
+                                                               high-risk list : Directory.ReadWrite.All on Microsoft
+                                                               Graph
+Warning  Contract Portal                    Application        Client secret expires in 11 day(s), on 2026-09-01
+Info     Tenant delegated grant summary     Tenant             214 delegated permission grant(s) present, 38 consented
+                                                               tenant-wide
+
+====================================================================================================
+ TOTAL: 31 finding(s)
+   Risk    : 10
+   Warning : 7
+   Info    : 14
+====================================================================================================
+

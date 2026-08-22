@@ -1,0 +1,14 @@
+# Real tenant configuration - never commit. config.example.json is the template.
+config.json
+
+# Report output - contains real user names, UPNs and object IDs.
+# NOTE: this must be "output/*" and not "output/", because git does not descend into an
+# excluded DIRECTORY, so a negation inside one can never take effect. Excluding the directory's
+# CONTENTS instead leaves git free to see - and therefore to un-exclude - the .gitkeep placeholder
+# that keeps the empty folder in the repository.
+output/*
+!output/.gitkeep
+
+# PowerShell / editor noise
+*.log
+.vscode/

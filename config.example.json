@@ -1,0 +1,40 @@
+{
+  "guestStaleDayThreshold": 90,
+  "guestPendingAcceptanceDayThreshold": 30,
+  "dormantDayThreshold": 90,
+  "privilegedDormantDayThreshold": 30,
+  "credentialExpiryWarningDay": 30,
+  "emptyAuMemberThreshold": 0,
+  "outputPath": "./output",
+
+  "disableWam": false,
+  "openDashboard": false,
+
+
+  "highRiskScopePattern": [
+    "*.ReadWrite.All",
+    "*.ReadWrite.Directory",
+    "Directory.AccessAsUser.All",
+    "Mail.Send",
+    "Mail.Send.Shared",
+    "Mail.ReadWrite",
+    "Files.ReadWrite.All",
+    "Sites.FullControl.All",
+    "AppRoleAssignment.ReadWrite.All",
+    "RoleManagement.ReadWrite.Directory",
+    "PrivilegedAccess.ReadWrite.AzureAD"
+  ],
+
+  "privilegedRoleTemplateId": [
+    "62e90394-69f5-4237-9190-012177145e10",
+    "e8611ab8-c189-46e8-94e1-60213ab1f814",
+    "7be44c8a-adaf-4e2a-84d6-ab2649e08a13",
+    "9b895d92-2cd3-44c7-9d02-a6ac2d5ea5c3",
+    "158c047a-c907-4556-b7ef-446551a6b5f7",
+    "194ae4cb-b126-40b2-bd5b-6091b380977d",
+    "729827e3-9c14-49f7-bb1b-9608f156bbb8",
+    "fe930be7-5e62-47db-91af-98c3a49a38b1",
+    "c4e39bd9-1100-46d3-8c65-fb160da0071f",
+    "966707d0-3269-4727-9be2-8c3a10f19b9d"
+  ]
+}
