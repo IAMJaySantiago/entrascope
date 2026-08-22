@@ -324,3 +324,9 @@ Every source file is heavily commented, and the comments explain **why** a Graph
 | Dynamic code execution | None. No `Invoke-Expression`, no `Add-Type`, no download-and-run. |
 | Destructive operations | None, so no `-WhatIf` is required. |
 | Sensitive output | The CSVs contain real names, UPNs and object IDs. `/output` is git-ignored. Treat the files as a map of who holds privilege — because that is what they are. |
+
+---
+
+## License
+
+[MIT](LICENSE) — free to use, modify and distribute, with no warranty.
