@@ -142,7 +142,7 @@ _Placeholder._ Results and screenshots from a run against a real lab tenant will
 - **Microsoft.Graph.Authentication** module (`Install-Module Microsoft.Graph.Authentication`)
 - An Entra ID account with sufficient read rights — **Global Reader** covers modules 1–6 and 8; module 7 also needs **Attribute Definition Reader** (see below)
 
-No other dependencies.
+No other dependencies. The tool deliberately does not take a dependency on the full `Microsoft.Graph` cmdlet set, because every call goes through one hand-rolled request wrapper instead.
 
 ### What each module needs
 
@@ -157,7 +157,7 @@ Every module runs on any tenant, but several only have something to find, or onl
 | 5 | WorkloadIdentity | `Application.Read.All`, `Directory.Read.All` | Free. |
 | 6 | ConditionalAccess | `Policy.Read.All` | **P1**. Conditional Access is a P1 feature. |
 | 7 | CustomSecurityAttribute | `CustomSecAttributeDefinition.Read.All`, `RoleManagement.Read.Directory` | Free, but the signed-in account needs an attribute reader role. |
-| 8 | DormantAccount | `User.Read.All`, `AuditLog.Read.All`, `RoleManagement.Read.Directory` | **P1** for `signInActivity`. Without it the module reports that dormancy could not be assessed. | The tool deliberately does not take a dependency on the full `Microsoft.Graph` cmdlet set, because every call goes through one hand-rolled request wrapper instead.
+| 8 | DormantAccount | `User.Read.All`, `AuditLog.Read.All`, `RoleManagement.Read.Directory` | **P1** for `signInActivity`. Without it the module reports that dormancy could not be assessed. |
 
 ### Graph scopes requested, and why
 
