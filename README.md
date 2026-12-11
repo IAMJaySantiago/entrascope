@@ -132,7 +132,22 @@ Keep the summaries and you have a defensible record of posture improving or degr
 
 ### Lab tenant run
 
-_Placeholder._ Results and screenshots from a run against a real lab tenant will go here, with tenant names and IDs redacted. Until then, everything above is fabricated demo data.
+EntraScope was run against a personal SC-300 lab tenant on 11 December 2026, signed in with delegated access. All eight checks completed, and everything above this section is still fabricated demo data.
+
+![Dashboard summary from the lab run: 119 findings, 9 Risk, 92 Warning, 18 Info, 8 of 8 checks, read-only access](docs/lab-run/dashboard-summary.png)
+
+What the run confirmed:
+
+- **Read-only in practice.** The consent screen listed only `.Read` scopes, with no `ReadWrite` anywhere.
+- **Security defaults are detected.** Module 6 reported security defaults as on.
+- **Real findings, not just warnings.** The Graph Explorer app held an admin-consented `Directory.ReadWrite.All` delegated grant for all users, five guest accounts had never signed in 139 days after creation, and one dormant account still held an admin role.
+- **Lab noise shows up too.** The dormant check flagged 83 member accounts that are unused test users. In a lab that is expected, and it is why the dashboard leads with Risk rather than the raw total.
+
+![Findings by check, with the dormant accounts check highlighted](docs/lab-run/dashboard-findings-chart.png)
+
+![What to fix first: guest accounts that never signed in and the Graph Explorer consent](docs/lab-run/dashboard-fix-first.png)
+
+The browser bar and taskbar are cropped out, and the tenant name and one guest's display name are covered with solid boxes.
 
 ---
 
@@ -296,6 +311,7 @@ entrascope/
 ├─ .gitignore
 ├─ output/                           # timestamped CSVs and dashboard (git-ignored)
 ├─ docs/                             # fabricated demo console and dashboard
+│  └─ lab-run/                       # redacted screenshots from the lab tenant run
 ├─ tools/                            # regenerates the demo files
 └─ src/
    ├─ EntraScope.psd1         # manifest: PS 7.0 min, one dependency
@@ -339,10 +355,10 @@ Every source file is heavily commented, and the comments explain **why** a Graph
 - **Module 2 counts direct, tenant-wide role assignments only** when deciding whether a group owner already holds Privileged Role Administrator or Global Administrator. An owner who holds one only through a group, or only as an eligibility, is still flagged, for a person to confirm.
 - **A group holding a role is reported, not its permanent members.** When PIM for Groups hands out membership just-in-time, module 1 says how many eligible members a group has, but does not list who is a permanent member.
 - **Module 6 counts referenced principals, not effective ones.** A Conditional Access policy excluding one group counts as one excluded principal regardless of how many accounts that group contains, because group membership can change without the policy changing.
-- **Not tested against a live tenant in this repository's history.** The logic, rendering and CSV export are exercised with synthetic findings; the Graph query shapes are built against the current published API documentation.
+- **Tested against one small lab tenant so far.** The December 2026 lab run above covers all eight checks, but not a large or long-lived production tenant, where paging, throttling and odd directory objects get a harder workout.
 - Modules 4 and 8 require Entra ID P1/P2 for sign-in data, and module 7 requires an attribute-reader directory role, as described above.
 - **Some checks depend on scopes from other modules.** When a module runs on its own, principal names it has to look up separately can show as `(unresolvable principal …)`, because that lookup needs `Directory.Read.All` (requested by module 5). A full run has every scope and is not affected.
-- **The sample output above and the demo files in `docs/` predate the module 1, 2 and 6 changes.** Their wording is out of date until `tools/New-EntraScopeDemoAsset.ps1` is run again, and a real lab run replaces them.
+- **The sample output above and the demo files in `docs/` predate the module 1, 2 and 6 changes.** Their wording is out of date until `tools/New-EntraScopeDemoAsset.ps1` is run again. The lab run section shows current output.
 - **Microsoft's own apps are not filtered out of module 5.** Application permissions held by Microsoft first-party service principals are reported alongside your own apps.
 
 ---
