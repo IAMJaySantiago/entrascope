@@ -46,12 +46,12 @@ Modern Chromium browsers get scroll-driven CSS animation, View Transitions on th
 
 | # | Module | What it surfaces |
 |---|---|---|
-| 1 | **Privileged access hygiene** | Every active directory role assignment, cross-referenced against PIM eligibility schedules. Flags privileged roles held permanently rather than activated through PIM. Inventories custom role definitions and their assignment scope. |
-| 2 | **Role-assignable group integrity** | Groups that can carry directory roles, with member and owner counts. Flags groups with no owner. Also checks for dynamic membership and nested groups; Entra blocks both on role-assignable groups today, so a hit there would mean something unexpected rather than a common misconfiguration. |
+| 1 | **Privileged access hygiene** | Every active directory role assignment, checked against PIM's own record of whether it was assigned or activated (falling back to a cross-reference with eligibility schedules). Flags privileged roles held permanently rather than activated through PIM, and notes when a group holding a role hands it out through PIM for Groups. Inventories custom role definitions and their assignment scope. |
+| 2 | **Role-assignable group integrity** | Groups that can carry directory roles, the roles they carry, and their owners. Flags owners who can add members, and so grant the group's role, without holding Privileged Role Administrator or Global Administrator themselves. Keeps tripwires for dynamic membership and nested groups, which Entra blocks, so a hit there means something unexpected. |
 | 3 | **Administrative unit scoping** | AUs, their scoped role assignments and member counts. Flags admin rights delegated over empty AUs, and reports restricted-management AUs. |
 | 4 | **Guest / external identity lifecycle** | B2B guests with creation date and last sign-in. Flags guests inactive past a threshold, guests who never signed in, and invitations left pending. |
 | 5 | **Workload identity / app permission risk** | Admin-consented **application** permissions, tenant-wide **delegated** grants, and app credentials nearing expiry. Flags anything matching a configurable high-risk scope list. |
-| 6 | **Conditional Access posture** | Policy counts by state (On / Report-only / Off). Flags enabled policies targeting All Users with no exclusions, and policies whose exclusions are too thin to be a reliable break-glass path. |
+| 6 | **Conditional Access posture** | Whether security defaults are on, then policy counts by state (On / Report-only / Off). Flags a tenant with neither, enabled policies targeting All Users with no exclusions, and policies whose exclusions are too thin to be a reliable break-glass path. |
 | 7 | **Custom security attributes** | Attribute sets and definitions, plus who holds Attribute Definition Administrator and Attribute Assignment Administrator — roles that indirectly control Azure ABAC access decisions. |
 | 8 | **Dormant account signal** | Member accounts past a sign-in threshold, with a **tighter threshold applied to privileged accounts**, including privilege inherited through role-assignable group membership. |
 
@@ -150,29 +150,32 @@ Every module runs on any tenant, but several only have something to find, or onl
 
 | # | Module | Graph scopes | Licence needed for full results |
 |---|---|---|---|
-| 1 | PrivilegedAccess | `RoleManagement.Read.Directory`, `RoleEligibilitySchedule.Read.Directory` | **P2** for PIM eligibility. Without it, standing admins are reported as *Warning: PIM could not be verified* rather than *Risk*. Custom roles need P1 to exist. |
-| 2 | RoleAssignableGroup | `Group.Read.All` | **P1**. Role-assignable groups can't be created without it, so a Free tenant reports none. |
+| 1 | PrivilegedAccess | `RoleManagement.Read.Directory`, `RoleEligibilitySchedule.Read.Directory`, `RoleAssignmentSchedule.Read.Directory`, `PrivilegedEligibilitySchedule.Read.AzureADGroup` | **P2** for PIM data. Without it, standing admins are reported as *Warning: PIM could not be verified* rather than *Risk*. Custom roles need P1 to exist. |
+| 2 | RoleAssignableGroup | `Group.Read.All`, `RoleManagement.Read.Directory` | **P1**. Role-assignable groups can't be created without it, so a Free tenant reports none. |
 | 3 | AdministrativeUnit | `AdministrativeUnit.Read.All`, `RoleManagement.Read.Directory` | Free to create AUs; **P1** for each admin scoped to one. |
 | 4 | GuestLifecycle | `User.Read.All`, `AuditLog.Read.All` | **P1** for `signInActivity`. Without it you get the guest inventory and pending invitations, but no staleness. |
 | 5 | WorkloadIdentity | `Application.Read.All`, `Directory.Read.All` | Free. |
-| 6 | ConditionalAccess | `Policy.Read.All` | **P1**. Conditional Access is a P1 feature. |
+| 6 | ConditionalAccess | `Policy.Read.All` | **P1** for Conditional Access. The security defaults check works on Free. |
 | 7 | CustomSecurityAttribute | `CustomSecAttributeDefinition.Read.All`, `RoleManagement.Read.Directory` | Free, but the signed-in account needs an attribute reader role. |
-| 8 | DormantAccount | `User.Read.All`, `AuditLog.Read.All`, `RoleManagement.Read.Directory` | **P1** for `signInActivity`. Without it the module reports that dormancy could not be assessed. |
+| 8 | DormantAccount | `User.Read.All`, `AuditLog.Read.All`, `RoleManagement.Read.Directory`, `GroupMember.Read.All` | **P1** for `signInActivity`. Without it the module reports that dormancy could not be assessed. |
 
 ### Graph scopes requested, and why
 
-Every scope below was verified against the Permissions table of the specific Graph API that needs it — several are not the obvious choice. **The tool requests only the scopes the modules you select actually need**, so running one module does not force consent to all ten.
+Every scope below was verified against the Permissions table of the specific Graph API that needs it — several are not the obvious choice. **The tool requests only the scopes the modules you select actually need**, so running one module does not force consent to all thirteen.
 
 | Scope | Why it is needed |
 |---|---|
 | `RoleManagement.Read.Directory` | Directory role assignments and definitions — and, less obviously, administrative unit **scoped** role members, which are role data despite living under an AU. |
 | `RoleEligibilitySchedule.Read.Directory` | PIM eligibility schedules. `RoleManagement.Read.Directory` does **not** cover these on its own, and without them module 1's cross-reference cannot run. |
+| `RoleAssignmentSchedule.Read.Directory` | PIM's record of each active assignment: `Assigned` or `Activated`, and when it ends. Lets module 1 say outright whether an admin activated through PIM instead of inferring it. |
+| `PrivilegedEligibilitySchedule.Read.AzureADGroup` | PIM for Groups eligibility, so module 1 can tell when a group holding a role hands it out just-in-time. |
 | `Group.Read.All` | Role-assignable groups, their membership rules, members and owners. |
+| `GroupMember.Read.All` | **Module 8 only.** Expands a group that holds a privileged role into the users who hold it through that group. Narrower than `Group.Read.All`. |
 | `AdministrativeUnit.Read.All` | Administrative unit objects and their members. |
 | `User.Read.All` | User objects, `userType`, creation date, `externalUserState`. |
 | `AuditLog.Read.All` | **Required for `signInActivity`.** `User.Read.All` alone returns users with the sign-in field empty, and the failure is silent — a genuinely nasty trap. |
 | `Application.Read.All` | App registrations, service principals, and admin-consented application permissions. |
-| `Policy.Read.All` | Conditional Access policies. The only permission that reads them; there is no narrower option. |
+| `Policy.Read.All` | Conditional Access policies and the security defaults setting. The only permission that reads them; there is no narrower option. |
 | `CustomSecAttributeDefinition.Read.All` | Attribute sets and custom security attribute definitions. |
 | `Directory.Read.All` | **Module 5 only.** Tenant-wide delegated permission grants (`/oauth2PermissionGrants`) cannot be read with anything narrower — Graph's only alternative is `DelegatedPermissionGrant.ReadWrite.All`, a *write* scope this tool will not request. Broad, but strictly read-only, and requested only when module 5 runs. |
 
@@ -332,13 +335,14 @@ Every source file is heavily commented, and the comments explain **why** a Graph
 
 ## Known limitations
 
-- **PIM activation is inferred, not read directly.** `/roleManagement/directory/roleAssignments` returns every *active* assignment, including PIM activations currently in flight. An active assignment with a matching eligibility is treated as a PIM activation; one without is treated as permanent. That is the right call in the overwhelming majority of cases, but an admin who holds both a permanent assignment *and* an eligibility for the same role will read as PIM-backed.
+- **PIM activation falls back to inference without P2.** Module 1 reads PIM's own record of whether each active assignment was assigned or activated. When that can't be read, it falls back to matching active assignments against eligibilities, and in that mode an admin who holds both a permanent assignment *and* an eligibility for the same role reads as PIM-backed.
+- **Module 2 counts direct, tenant-wide role assignments only** when deciding whether a group owner already holds Privileged Role Administrator or Global Administrator. An owner who holds one only through a group, or only as an eligibility, is still flagged, for a person to confirm.
+- **A group holding a role is reported, not its permanent members.** When PIM for Groups hands out membership just-in-time, module 1 says how many eligible members a group has, but does not list who is a permanent member.
 - **Module 6 counts referenced principals, not effective ones.** A Conditional Access policy excluding one group counts as one excluded principal regardless of how many accounts that group contains, because group membership can change without the policy changing.
 - **Not tested against a live tenant in this repository's history.** The logic, rendering and CSV export are exercised with synthetic findings; the Graph query shapes are built against the current published API documentation.
 - Modules 4 and 8 require Entra ID P1/P2 for sign-in data, and module 7 requires an attribute-reader directory role, as described above.
-- **Security defaults are not checked.** Module 6 reads Conditional Access only. A tenant with no CA policies is reported as Risk even if security defaults are turned on and enforcing MFA, so check **Entra ID > Overview > Properties > Manage security defaults** before acting on that finding.
-- **PIM for Groups eligibility is not matched.** Module 1 compares eligibility per user and role. A role held through an eligible group membership is not recognised as PIM-backed.
-- **Some checks depend on scopes from other modules.** When a module runs on its own, principal names it has to look up separately can show as `(unresolvable principal …)`, because that lookup needs `Directory.Read.All` (requested by module 5). Module 8 also needs group read access to count privilege held through a role-assignable group, which it only has when module 2 or 5 runs in the same session. A full run has every scope and is not affected.
+- **Some checks depend on scopes from other modules.** When a module runs on its own, principal names it has to look up separately can show as `(unresolvable principal …)`, because that lookup needs `Directory.Read.All` (requested by module 5). A full run has every scope and is not affected.
+- **The sample output above and the demo files in `docs/` predate the module 1, 2 and 6 changes.** Their wording is out of date until `tools/New-EntraScopeDemoAsset.ps1` is run again, and a real lab run replaces them.
 - **Microsoft's own apps are not filtered out of module 5.** Application permissions held by Microsoft first-party service principals are reported alongside your own apps.
 
 ---

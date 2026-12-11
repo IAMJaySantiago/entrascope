@@ -55,7 +55,9 @@ function Get-EntraScopeDormantAccount {
 
     try {
         $roleDefinitions = Invoke-EntraScopeGraphRequest -Uri '/v1.0/roleManagement/directory/roleDefinitions'
-        $roleAssignments = Invoke-EntraScopeGraphRequest -Uri '/v1.0/roleManagement/directory/roleAssignments'
+        # $expand=principal tells us which principals are groups, so only groups are expanded
+        # into members (instead of trying every user and service principal as if it were one).
+        $roleAssignments = Invoke-EntraScopeGraphRequest -Uri '/v1.0/roleManagement/directory/roleAssignments?$expand=principal'
 
         # Map every role definition to its template ID once, so the assignment loop below is a
         # cheap lookup instead of a repeated search.
@@ -75,9 +77,14 @@ function Get-EntraScopeDormantAccount {
 
             [void] $privilegedUserIds.Add([string]$assignment.principalId)
 
-            # If the principal is a role-assignable group, its members hold the role too. The
-            # lookup is attempted for every privileged principal and simply fails harmlessly for
-            # users and service principals, which is cheaper than a type check per principal.
+            # If the principal is a role-assignable group, its members hold the role too.
+            # GroupMember.Read.All (in this module's scope list) is what allows reading them.
+            # When Graph could not expand the principal (it returns null for objects the
+            # signed-in user cannot read), the type is unknown and the lookup is still tried.
+            $principalType = [string]$assignment.principal.'@odata.type'
+            $knownGroup    = $principalType -eq '#microsoft.graph.group'
+            if ($principalType -and -not $knownGroup) { continue }
+
             try {
                 $groupMembers = Invoke-EntraScopeGraphRequest -Uri (
                     "/v1.0/groups/$($assignment.principalId)/members?`$select=id&`$top=999"
@@ -87,9 +94,23 @@ function Get-EntraScopeDormantAccount {
                 }
             }
             catch {
-                # Expected for non-group principals. Verbose rather than a warning, so it does
-                # not fill the console with noise on every run.
-                Write-Verbose "Principal $($assignment.principalId) is not an expandable group."
+                if (-not $knownGroup) {
+                    # Unknown type: most likely a user or app, for which this lookup fails.
+                    Write-Verbose "Principal $($assignment.principalId) is not an expandable group."
+                    continue
+                }
+
+                # A real group that cannot be read means its members would silently be judged
+                # against the standard threshold, so this is said out loud.
+                Write-Warning "Members of privileged group $($assignment.principalId) could not be read: $($_.Exception.Message)"
+
+                New-EntraScopeFinding -Category $category `
+                                       -ObjectName $(if ($assignment.principal.displayName) { $assignment.principal.displayName } else { [string]$assignment.principalId }) `
+                                       -ObjectId $assignment.principalId `
+                                       -ObjectType 'Group' `
+                                       -Severity 'Warning' `
+                                       -Finding 'Group holds a privileged role but its members could not be read, so they are judged against the standard dormancy threshold' `
+                                       -Detail "Underlying error: $($_.Exception.Message)"
             }
         }
 
