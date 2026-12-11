@@ -41,8 +41,17 @@ function Get-EntraScopeConditionalAccess {
            equally worth surfacing - a disabled MFA policy is a control the organisation believes
            it has.
 
+        4. SECURITY DEFAULTS - read before anything else.
+           A tenant with no Conditional Access policies is not automatically unprotected.
+           Security defaults is Microsoft's free, all-or-nothing baseline (MFA registration and
+           challenges, legacy authentication blocked) and it cannot be on at the same time as
+           Conditional Access. So "zero policies" is only a Risk when security defaults is also
+           off. Without this check, every Free tenant running on security defaults - which is
+           exactly how Microsoft sets up new tenants - would be told it has no protection.
+
         A NOTE ON PERMISSIONS: Policy.Read.All is the ONLY permission that reads Conditional
-        Access policies. There is no narrower option to fall back to.
+        Access policies, and it also reads the security defaults policy, so this check needs no
+        extra scope. There is no narrower option to fall back to.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -50,18 +59,69 @@ function Get-EntraScopeConditionalAccess {
 
     $category = 'ConditionalAccess'
 
-    $policies = Invoke-EntraScopeGraphRequest -Uri '/v1.0/identity/conditionalAccess/policies'
+    # --- Security defaults ----------------------------------------------------------------
+    # Read first, because it decides how an empty or unreadable policy list is graded.
+    # $null means "could not tell", which is kept distinct from $false on purpose: an unknown
+    # must never be reported as if security defaults were confirmed off.
+    $securityDefaultsEnabled = $null
+    try {
+        $securityDefaults = Invoke-EntraScopeGraphRequest -Uri '/v1.0/policies/identitySecurityDefaultsEnforcementPolicy' -NoPaging
+        # The wrapper returns a single-object response as a one-item array.
+        $securityDefaultsEnabled = [bool](@($securityDefaults)[0].isEnabled)
+
+        New-EntraScopeFinding -Category $category `
+                               -ObjectName 'Security defaults' `
+                               -ObjectType 'Tenant' `
+                               -Severity 'Info' `
+                               -Finding $(if ($securityDefaultsEnabled) { 'Security defaults are on' } else { 'Security defaults are off' }) `
+                               -Detail 'Security defaults is the free MFA and legacy authentication baseline. It cannot be on at the same time as enforced Conditional Access policies.'
+    }
+    catch {
+        Write-Warning "Security defaults setting could not be read: $($_.Exception.Message)"
+    }
+
+    # --- Conditional Access policies ------------------------------------------------------
+    # Wrapped so that a tenant without the licence or the permission still gets a graded result
+    # that takes security defaults into account, rather than a crash.
+    try {
+        $policies = Invoke-EntraScopeGraphRequest -Uri '/v1.0/identity/conditionalAccess/policies'
+    }
+    catch {
+        New-EntraScopeFinding -Category $category `
+                               -ObjectName 'Conditional Access' `
+                               -ObjectType 'Tenant' `
+                               -Severity $(if ($securityDefaultsEnabled) { 'Info' } else { 'Warning' }) `
+                               -Finding 'Conditional Access policies could not be read' `
+                               -Detail ("Conditional Access needs Entra ID P1. SecurityDefaults={0}. Underlying error: {1}" -f `
+                                        $(if ($null -eq $securityDefaultsEnabled) { 'unknown' } elseif ($securityDefaultsEnabled) { 'on' } else { 'off' }),
+                                        $_.Exception.Message)
+        return
+    }
 
     Write-Verbose "Evaluating $($policies.Count) Conditional Access policy/policies."
 
     if ($policies.Count -eq 0) {
-        # No CA policies at all is itself a significant finding, not an empty result.
-        New-EntraScopeFinding -Category $category `
-                               -ObjectName 'Conditional Access' `
-                               -ObjectType 'Tenant' `
-                               -Severity 'Risk' `
-                               -Finding 'No Conditional Access policies exist in this tenant' `
-                               -Detail 'Sign-ins are unconstrained by Conditional Access. Verify whether security defaults are enabled instead.'
+        # No CA policies is only a gap when nothing else is enforcing a baseline.
+        if ($securityDefaultsEnabled) {
+            New-EntraScopeFinding -Category $category `
+                                   -ObjectName 'Conditional Access' `
+                                   -ObjectType 'Tenant' `
+                                   -Severity 'Info' `
+                                   -Finding 'No Conditional Access policies exist; security defaults are on and provide the baseline' `
+                                   -Detail 'Security defaults enforce MFA registration and block legacy authentication, but allow no exclusions or conditions. Moving to Conditional Access needs Entra ID P1.'
+        }
+        else {
+            New-EntraScopeFinding -Category $category `
+                                   -ObjectName 'Conditional Access' `
+                                   -ObjectType 'Tenant' `
+                                   -Severity 'Risk' `
+                                   -Finding $(if ($null -eq $securityDefaultsEnabled) {
+                                                  'No Conditional Access policies exist, and security defaults could not be checked'
+                                              } else {
+                                                  'No Conditional Access policies exist and security defaults are off, so nothing enforces MFA'
+                                              }) `
+                                   -Detail 'Sign-ins are unconstrained. Turn on security defaults, or build Conditional Access policies with an excluded break-glass account.'
+        }
         return
     }
 

@@ -15,10 +15,10 @@ function Connect-EntraScopeGraph {
         here that can do otherwise, because the parameters to express it do not exist.
 
         LEAST PRIVILEGE, PER RUN RATHER THAN PER TOOL:
-        Rather than requesting all nine scopes every time, the scope map below is consulted for
+        Rather than requesting every scope every time, the scope map below is consulted for
         only the modules being run. Auditing guests asks for User.Read.All and AuditLog.Read.All
         and nothing else. This matters because the consent prompt is where an admin decides
-        whether to trust a tool - showing them nine scopes when the job needs two trains them to
+        whether to trust a tool - showing them a dozen scopes when the job needs two trains them to
         click through consent screens without reading, which is the exact habit that gets tenants
         compromised.
 
@@ -82,10 +82,16 @@ function Connect-EntraScopeGraph {
         # Standing role assignments AND the PIM eligibility schedules they are compared against.
         # RoleEligibilitySchedule.Read.Directory is the least-privileged way to read
         # roleEligibilityScheduleInstances; RoleManagement.Read.Directory does not cover it alone.
-        'PrivilegedAccess'        = @('RoleManagement.Read.Directory', 'RoleEligibilitySchedule.Read.Directory')
+        # RoleAssignmentSchedule.Read.Directory reads roleAssignmentScheduleInstances, which say
+        # outright whether an active assignment was Assigned or Activated through PIM.
+        # PrivilegedEligibilitySchedule.Read.AzureADGroup reads PIM for Groups eligibility, so a
+        # role held by a group can be checked for members who reach it just-in-time.
+        'PrivilegedAccess'        = @('RoleManagement.Read.Directory', 'RoleEligibilitySchedule.Read.Directory',
+                                      'RoleAssignmentSchedule.Read.Directory', 'PrivilegedEligibilitySchedule.Read.AzureADGroup')
 
-        # Group objects, their membership rules and their members.
-        'RoleAssignableGroup'     = @('Group.Read.All')
+        # Group objects, their membership rules, members and owners, plus role data to tell
+        # whether each owner already holds a role that could change the group anyway.
+        'RoleAssignableGroup'     = @('Group.Read.All', 'RoleManagement.Read.Directory')
 
         # AU objects themselves, plus their scoped role assignments - which, despite living
         # under an AU, are read with RoleManagement.Read.Directory rather than the AU scope.
@@ -107,7 +113,9 @@ function Connect-EntraScopeGraph {
         'CustomSecurityAttribute' = @('CustomSecAttributeDefinition.Read.All', 'RoleManagement.Read.Directory')
 
         # Same signInActivity dependency as guests, plus role data to weight privileged accounts.
-        'DormantAccount'          = @('User.Read.All', 'AuditLog.Read.All', 'RoleManagement.Read.Directory')
+        # GroupMember.Read.All lets it expand a role-assignable group into the users who hold the
+        # role through it; without it, admins-by-group are silently treated as standard users.
+        'DormantAccount'          = @('User.Read.All', 'AuditLog.Read.All', 'RoleManagement.Read.Directory', 'GroupMember.Read.All')
     }
 
     if (-not $Module) { $Module = $scopesByModule.Keys }

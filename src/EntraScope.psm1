@@ -27,11 +27,13 @@ foreach ($folder in 'Private', 'Public') {
     }
 
     Get-ChildItem -LiteralPath $folderPath -Filter '*.ps1' -File | ForEach-Object {
+        # Kept in its own variable because inside catch, $_ is the error, not the file.
+        $file = $_
         try {
-            . $_.FullName
+            . $file.FullName
         }
         catch {
-            throw "Failed to load '$($_.Name)': $($_.Exception.Message)"
+            throw "Failed to load '$($file.Name)': $($_.Exception.Message)"
         }
     }
 }

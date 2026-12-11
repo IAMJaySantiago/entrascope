@@ -28,6 +28,23 @@ function Get-EntraScopePrivilegedAccess {
         progress - working as designed. An active assignment with NO matching eligibility is a
         permanent grant that bypasses PIM entirely. That second set is the finding.
 
+        WHEN GRAPH CAN SAY IT OUTRIGHT, THAT WINS:
+        roleAssignmentScheduleInstances carries an assignmentType of 'Assigned' or 'Activated'
+        for every active assignment. Where that data can be read, it replaces the guess above:
+        'Activated' is a PIM activation, 'Assigned' with no end date is permanent, and
+        'Assigned' with an end date is a time-bound active grant. This matters most when a role
+        is made eligible to a GROUP: a member who activates it holds an active assignment with
+        no eligibility in their own name, and the cross-reference alone would call them a
+        permanent admin. The cross-reference is kept as the fallback when the schedule data
+        cannot be read.
+
+        ROLES HELD BY A GROUP:
+        When a privileged role is permanently assigned to a group, the group is reported as
+        permanent - which is true. But PIM for Groups can make people ELIGIBLE members of that
+        group, so they only hold the role after activating membership. The finding then says
+        how many eligible members the group has, so the reader knows to check who, if anyone,
+        is a permanent member.
+
         WHY "PRIVILEGED" COMES FROM CONFIG:
         Graph's v1.0 unifiedRoleDefinition has no isPrivileged property - it exists only in beta,
         and this tool stays on v1.0 for stability. So the set of tier-0 roles is supplied as
@@ -101,6 +118,32 @@ function Get-EntraScopePrivilegedAccess {
                                -Detail "Underlying error: $($_.Exception.Message)"
     }
 
+    # --- Step 3b: assignment schedule instances ------------------------------------------
+    # Keyed by roleAssignmentOriginId, which is the id of the matching roleAssignment. Like the
+    # eligibility read, this needs P2 and is allowed to fail without stopping the module.
+    $scheduleDataAvailable = $true
+    $scheduleByAssignmentId = @{}
+
+    try {
+        $scheduleInstances = Invoke-EntraScopeGraphRequest -Uri (
+            '/v1.0/roleManagement/directory/roleAssignmentScheduleInstances'
+        )
+        foreach ($instance in $scheduleInstances) {
+            if ($instance.roleAssignmentOriginId) {
+                $scheduleByAssignmentId[[string]$instance.roleAssignmentOriginId] = $instance
+            }
+        }
+        Write-Verbose "Loaded $($scheduleByAssignmentId.Count) role assignment schedule instance(s)."
+    }
+    catch {
+        $scheduleDataAvailable = $false
+        Write-Verbose "Role assignment schedule instances could not be read; falling back to the eligibility cross-reference: $($_.Exception.Message)"
+    }
+
+    # PIM for Groups eligibility is looked up per group, only for groups that hold a privileged
+    # role permanently, and cached so each group is asked about once.
+    $groupEligibleMemberCount = @{}
+
     # --- Step 4: evaluate each active assignment ----------------------------------------
     foreach ($assignment in $roleAssignments) {
 
@@ -132,24 +175,76 @@ function Get-EntraScopePrivilegedAccess {
         # conversation entirely, so it is always reported.
         $scopeDescription = if ($assignment.directoryScopeId -eq '/') { 'tenant-wide' } else { "scoped to $($assignment.directoryScopeId)" }
 
-        if ($isPrivileged -and -not $hasEligibility) {
-            # The headline finding. Downgraded to Warning when eligibility data was unavailable,
-            # because in that case the absence of a match proves nothing.
-            $severity = if ($eligibilityAvailable) { 'Risk' } else { 'Warning' }
-            $finding  = if ($eligibilityAvailable) {
+        $schedule   = $scheduleByAssignmentId[[string]$assignment.id]
+        $isPermanent = $false
+
+        if (-not $isPrivileged) {
+            $severity = 'Info'
+            $finding  = "Standing assignment of non-privileged role '$roleName'"
+        }
+        elseif ($schedule) {
+            # Graph says outright how this assignment came to be active.
+            if ($schedule.assignmentType -eq 'Activated') {
+                $severity = 'Info'
+                $finding  = "Privileged role '$roleName' is active through a PIM activation"
+            }
+            elseif ($schedule.endDateTime) {
+                $severity = 'Warning'
+                $finding  = "Privileged role '$roleName' is held as a time-bound active assignment until $($schedule.endDateTime), outside PIM activation"
+            }
+            else {
+                $severity    = 'Risk'
+                $isPermanent = $true
+                $finding     = "Privileged role '$roleName' is held as a permanent assignment"
+            }
+        }
+        elseif (-not $hasEligibility) {
+            # The cross-reference fallback. Downgraded to Warning when eligibility data was
+            # unavailable, because in that case the absence of a match proves nothing.
+            $severity    = if ($eligibilityAvailable) { 'Risk' } else { 'Warning' }
+            $isPermanent = $eligibilityAvailable
+            $finding     = if ($eligibilityAvailable) {
                 "Privileged role '$roleName' is held as a permanent assignment with no matching PIM eligibility"
             }
             else {
                 "Privileged role '$roleName' is held as an active assignment; PIM eligibility could not be verified"
             }
         }
-        elseif ($isPrivileged) {
+        else {
             $severity = 'Info'
             $finding  = "Privileged role '$roleName' is currently active and backed by a PIM eligibility (consistent with a PIM activation)"
         }
-        else {
-            $severity = 'Info'
-            $finding  = "Standing assignment of non-privileged role '$roleName'"
+
+        # A group that holds the role permanently may still hand it out just-in-time, through
+        # PIM for Groups eligible membership. Say so, without lowering the severity: anyone who
+        # is a permanent member of the group still holds the role permanently.
+        $pimForGroupsNote = 'n/a'
+        if ($isPermanent -and $principalType -eq 'group') {
+            $groupKey = [string]$assignment.principalId
+            if (-not $groupEligibleMemberCount.ContainsKey($groupKey)) {
+                try {
+                    $safeGroupId = ConvertTo-EntraScopeODataLiteral -Value $groupKey
+                    $groupEligibility = Invoke-EntraScopeGraphRequest -Uri (
+                        "/v1.0/identityGovernance/privilegedAccess/group/eligibilityScheduleInstances?`$filter=groupId eq '$safeGroupId'"
+                    )
+                    $groupEligibleMemberCount[$groupKey] = @($groupEligibility | Where-Object { $_.accessId -eq 'member' }).Count
+                }
+                catch {
+                    Write-Verbose "PIM for Groups eligibility for group $groupKey could not be read: $($_.Exception.Message)"
+                    $groupEligibleMemberCount[$groupKey] = $null
+                }
+            }
+
+            $eligibleMembers = $groupEligibleMemberCount[$groupKey]
+            if ($null -eq $eligibleMembers) {
+                $pimForGroupsNote = 'unknown'
+            }
+            else {
+                $pimForGroupsNote = "$eligibleMembers eligible member(s)"
+                if ($eligibleMembers -gt 0) {
+                    $finding += "; $eligibleMembers member(s) reach it just-in-time through PIM for Groups, so check who is a permanent member of the group"
+                }
+            }
         }
 
         New-EntraScopeFinding -Category $category `
@@ -158,9 +253,11 @@ function Get-EntraScopePrivilegedAccess {
                                -ObjectType $principalType `
                                -Severity $severity `
                                -Finding $finding `
-                               -Detail ("Role={0}; RoleTemplateId={1}; Scope={2}; PimEligibility={3}" -f `
+                               -Detail ("Role={0}; RoleTemplateId={1}; Scope={2}; PimEligibility={3}; AssignmentType={4}; PimForGroups={5}" -f `
                                         $roleName, $roleTemplateId, $scopeDescription,
-                                        $(if (-not $eligibilityAvailable) { 'unknown' } elseif ($hasEligibility) { 'present' } else { 'none' }))
+                                        $(if (-not $eligibilityAvailable) { 'unknown' } elseif ($hasEligibility) { 'present' } else { 'none' }),
+                                        $(if ($schedule) { $schedule.assignmentType } elseif ($scheduleDataAvailable) { 'not listed' } else { 'unknown' }),
+                                        $pimForGroupsNote)
     }
 
     # --- Step 5: custom role definitions ------------------------------------------------
@@ -193,6 +290,8 @@ function Get-EntraScopePrivilegedAccess {
         catch {
             Write-Warning "Could not read assignments for custom role '$($customRole.displayName)': $($_.Exception.Message)"
             $customRoleAssignments = @()
+            # Reset, or the previous role's scopes would decide this role's severity below.
+            $scopes = @()
             $scopeSummary = 'unreadable'
         }
 

@@ -1,8 +1,9 @@
 function Get-EntraScopeRoleAssignableGroup {
     <#
     .SYNOPSIS
-        Module 2 - Role-assignable group integrity. Confirms membership is static, flags nested
-        group members, and flags groups with no owner.
+        Module 2 - Role-assignable group integrity. Flags owners who can grant the group's role
+        without holding a role-management role themselves, and keeps tripwires for the two
+        states Entra is meant to block (dynamic membership and nested groups).
 
     .DESCRIPTION
         WHAT A ROLE-ASSIGNABLE GROUP IS, AND WHY IT NEEDS ITS OWN AUDIT:
@@ -17,22 +18,25 @@ function Get-EntraScopeRoleAssignableGroup {
         Global Administrator can modify them. This module verifies the assumptions that
         protection depends on.
 
-        THE THREE CHECKS:
+        THE CHECK THAT MATTERS - OWNERS:
+        By default only Privileged Role Administrator and Global Administrator can change the
+        membership of a role-assignable group. Adding an OWNER delegates that: Microsoft's own
+        documentation says an active owner can manage the group's membership. So an owner who
+        holds neither of those roles is a person (or an app) who can make anyone an
+        administrator - including themselves - without ever being granted a role-management
+        role. That is graded Risk. An owner who already holds one of those roles adds no new
+        path, so it is reported as Info. A group with no owners is the safest state, because
+        only the two role-management roles can touch it; it is reported as Info.
 
-        1. MEMBERSHIP TYPE. Entra will not let you create a role-assignable group with dynamic
-           membership, precisely because a membership RULE evaluated against user attributes
-           would mean that editing a user attribute grants an admin role. If one is ever found,
-           something is badly wrong - either legacy state predating the restriction, or a
-           creation path that bypassed it. Graded Risk.
+        Only DIRECT, active assignments of those two roles are counted. An owner who holds
+        Privileged Role Administrator only through a group, or only as a PIM eligibility, is
+        still reported as Risk - which errs toward a finding a human then confirms.
 
-        2. NESTED GROUPS. A group inside a role-assignable group is a hidden path to privilege:
-           the inner group is an ordinary group, so it does NOT carry the elevated protection,
-           yet its members inherit the role. That means someone with rights over a normal group
-           can grant an admin role. Graded Risk.
-
-        3. OWNERLESS GROUPS. Not an escalation path by itself, but an accountability gap - a
-           group that grants admin rights with nobody responsible for reviewing who is in it.
-           Graded Warning.
+        TWO TRIPWIRES THAT SHOULD NEVER FIRE:
+        Entra blocks dynamic membership on role-assignable groups, and blocks nesting another
+        group inside one. Both checks are kept so that if either ever appears - legacy state, or
+        a creation path that bypassed the restriction - it is reported as Risk rather than
+        missed. In a normal tenant they produce nothing.
 
         WHY THE ConsistencyLevel HEADER:
         isAssignableToRole is one of a set of Entra properties that Graph only permits filtering
@@ -45,6 +49,10 @@ function Get-EntraScopeRoleAssignableGroup {
     param()
 
     $category = 'RoleAssignableGroup'
+
+    # Built-in role IDs are tenant-independent constants published by Microsoft.
+    $globalAdministratorTemplateId        = '62e90394-69f5-4237-9190-012177145e10'
+    $privilegedRoleAdministratorTemplateId = 'e8611ab8-c189-46e8-94e1-60213ab1f814'
 
     $groups = Invoke-EntraScopeGraphRequest -AdvancedQuery -Uri (
         '/v1.0/groups?$filter=isAssignableToRole eq true&$count=true' +
@@ -65,7 +73,52 @@ function Get-EntraScopeRoleAssignableGroup {
         return
     }
 
+    # --- Role data, read once -------------------------------------------------------------
+    # Answers two questions for every group below: which roles does the group itself carry,
+    # and does a given owner already hold a role that can manage role-assignable groups anyway.
+    $roleDataAvailable  = $true
+    $roleNamesByPrincipal = @{}
+    $roleManagerIds     = [System.Collections.Generic.HashSet[string]]::new()
+
+    try {
+        $roleDefinitions = Invoke-EntraScopeGraphRequest -Uri '/v1.0/roleManagement/directory/roleDefinitions'
+        $roleAssignments = Invoke-EntraScopeGraphRequest -Uri '/v1.0/roleManagement/directory/roleAssignments'
+
+        $definitionById = @{}
+        foreach ($definition in $roleDefinitions) { $definitionById[[string]$definition.id] = $definition }
+
+        foreach ($assignment in $roleAssignments) {
+            $definition = $definitionById[[string]$assignment.roleDefinitionId]
+            $templateId = if ($definition -and $definition.templateId) { [string]$definition.templateId } else { [string]$assignment.roleDefinitionId }
+            $roleName   = if ($definition) { $definition.displayName } else { [string]$assignment.roleDefinitionId }
+            $principal  = [string]$assignment.principalId
+
+            if (-not $roleNamesByPrincipal.ContainsKey($principal)) { $roleNamesByPrincipal[$principal] = [System.Collections.Generic.List[string]]::new() }
+            $roleNamesByPrincipal[$principal].Add($roleName)
+
+            # Only tenant-wide grants count: an AU-scoped Privileged Role Administrator cannot
+            # manage a role-assignable group outside that AU.
+            if ($assignment.directoryScopeId -eq '/' -and
+                $templateId -in @($globalAdministratorTemplateId, $privilegedRoleAdministratorTemplateId)) {
+                [void] $roleManagerIds.Add($principal)
+            }
+        }
+    }
+    catch {
+        $roleDataAvailable = $false
+        Write-Warning "Role assignments could not be read, so group owners cannot be checked for privilege: $($_.Exception.Message)"
+
+        New-EntraScopeFinding -Category $category `
+                               -ObjectName 'Role-assignable group owners' `
+                               -ObjectType 'Tenant' `
+                               -Severity 'Warning' `
+                               -Finding 'Role assignments could not be read, so owners below could not be checked for whether they can grant roles' `
+                               -Detail "Underlying error: $($_.Exception.Message)"
+    }
+
     foreach ($group in $groups) {
+
+        $groupRoles = if ($roleNamesByPrincipal.ContainsKey([string]$group.id)) { ($roleNamesByPrincipal[[string]$group.id] | Sort-Object -Unique) -join ', ' } else { 'none active' }
 
         # --- Check 1: dynamic membership ------------------------------------------------
         # Entra marks dynamic groups by putting 'DynamicMembership' in the groupTypes array.
@@ -112,6 +165,7 @@ function Get-EntraScopeRoleAssignableGroup {
         }
 
         # --- Check 3: ownership ----------------------------------------------------------
+        $ownersReadable = $true
         try {
             $owners = Invoke-EntraScopeGraphRequest -Uri (
                 "/v1.0/groups/$($group.id)/owners?`$select=id,displayName&`$top=999"
@@ -120,16 +174,44 @@ function Get-EntraScopeRoleAssignableGroup {
         catch {
             Write-Warning "Could not read owners of role-assignable group '$($group.displayName)': $($_.Exception.Message)"
             $owners = @()
+            $ownersReadable = $false
         }
 
-        if ($owners.Count -eq 0) {
+        if ($ownersReadable -and $owners.Count -eq 0) {
             New-EntraScopeFinding -Category $category `
                                    -ObjectName $group.displayName `
                                    -ObjectId $group.id `
                                    -ObjectType 'Group' `
-                                   -Severity 'Warning' `
-                                   -Finding 'Role-assignable group has no owner, so nobody is accountable for reviewing its membership' `
-                                   -Detail "MemberCount=$($members.Count)"
+                                   -Severity 'Info' `
+                                   -Finding 'Role-assignable group has no owners, so only Privileged Role Administrators and Global Administrators can change its membership' `
+                                   -Detail "MemberCount=$($members.Count); GroupRoles=$groupRoles"
+        }
+
+        foreach ($owner in $owners) {
+            $ownerName = if ($owner.displayName) { $owner.displayName } else { [string]$owner.id }
+            $ownerType = ($owner.'@odata.type' -replace '^#microsoft\.graph\.', '')
+
+            if (-not $roleDataAvailable) {
+                $severity = 'Warning'
+                $finding  = "Owner '$ownerName' can change this group's membership; whether they already hold a role-management role could not be checked"
+            }
+            elseif ($roleManagerIds.Contains([string]$owner.id)) {
+                $severity = 'Info'
+                $finding  = "Owner '$ownerName' already holds Global Administrator or Privileged Role Administrator, so ownership adds no new path to the role"
+            }
+            else {
+                $severity = 'Risk'
+                $finding  = "Owner '$ownerName' can add members to this group, and so grant its role, without holding a role-management role"
+            }
+
+            New-EntraScopeFinding -Category $category `
+                                   -ObjectName $group.displayName `
+                                   -ObjectId $group.id `
+                                   -ObjectType 'Group' `
+                                   -Severity $severity `
+                                   -Finding $finding `
+                                   -Detail ("OwnerId={0}; OwnerType={1}; GroupRoles={2}; Checked=direct tenant-wide role assignments only" -f `
+                                            $owner.id, $ownerType, $groupRoles)
         }
 
         # --- Inventory line ---------------------------------------------------------------
@@ -144,8 +226,8 @@ function Get-EntraScopeRoleAssignableGroup {
                                -Severity 'Info' `
                                -Finding ("Role-assignable group with {0} member(s): {1} user(s), {2} nested group(s)" -f `
                                          $members.Count, $userMemberCount, $nestedGroups.Count) `
-                               -Detail ("MembershipType={0}; Owners={1}; Created={2}" -f `
+                               -Detail ("MembershipType={0}; Owners={1}; GroupRoles={2}; Created={3}" -f `
                                         $(if ($isDynamic) { 'Dynamic' } else { 'Assigned (static)' }),
-                                        $owners.Count, $group.createdDateTime)
+                                        $owners.Count, $groupRoles, $group.createdDateTime)
     }
 }

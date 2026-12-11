@@ -64,8 +64,8 @@ $demoData = @(
     @{ Category='DormantAccount';   Severity='Warning'; Name='Tomas Andersson';    Type='User';   Finding='Account dormant for 168 day(s), exceeding the 90 day threshold' }
     @{ Category='DormantAccount';   Severity='Info';    Name='Dormant account summary'; Type='Tenant'; Finding='2 of 148 member account(s) are dormant, 1 of them privileged' }
 
-    @{ Category='RoleAssignableGroup'; Severity='Risk';    Name='SG-Helpdesk-Admins'; Type='Group'; Finding="Role-assignable group contains a nested group member 'SG-Contractors', creating an indirect path to the role" }
-    @{ Category='RoleAssignableGroup'; Severity='Warning'; Name='SG-Tier0-Admins';    Type='Group'; Finding='Role-assignable group has no owner, so nobody is accountable for reviewing its membership' }
+    @{ Category='RoleAssignableGroup'; Severity='Risk';    Name='SG-Helpdesk-Admins'; Type='Group'; Finding="Owner 'Dana Reyes' can add members to this group, and so grant its role, without holding a role-management role" }
+    @{ Category='RoleAssignableGroup'; Severity='Info';    Name='SG-Tier0-Admins';    Type='Group'; Finding='Role-assignable group has no owners, so only Privileged Role Administrators and Global Administrators can change its membership' }
     @{ Category='RoleAssignableGroup'; Severity='Info';    Name='SG-Tier0-Admins';    Type='Group'; Finding='Role-assignable group with 4 member(s): 4 user(s), 0 nested group(s)' }
 
     @{ Category='GuestLifecycle';   Severity='Risk';    Name='j.morales@vendor-example.com';  Type='Guest';  Finding='Guest account inactive for 412 day(s), exceeding the 90 day threshold' }
