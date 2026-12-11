@@ -2,7 +2,9 @@
 
 A read-only PowerShell audit tool that reports on governance and security posture in a Microsoft Entra ID tenant. It answers the questions an identity security review actually asks. Who holds standing privilege, which apps can act on the whole directory, which guests were never offboarded, and produces evidence you can hand to an auditor.
 
-**It never writes to your tenant.** Every Graph call goes through a single wrapper that hard-codes the `GET` verb, so there is no code path capable of creating, modifying or deleting anything.
+**The tool never writes to your tenant.** Every Graph call goes through a single wrapper that hard-codes the `GET` verb, so there is no code path capable of creating, modifying or deleting anything.
+
+One honest caveat: the *first* sign-in shows a Microsoft consent screen for the read scopes listed below. Approving it is done by Entra, not by this tool, and it records a delegated permission grant for the **Microsoft Graph Command Line Tools** enterprise app in your tenant. That grant is the only trace a run leaves behind, and you can review or remove it under **Entra ID > Enterprise apps > Microsoft Graph Command Line Tools > Permissions**.
 
 ---
 
@@ -45,7 +47,7 @@ Modern Chromium browsers get scroll-driven CSS animation, View Transitions on th
 | # | Module | What it surfaces |
 |---|---|---|
 | 1 | **Privileged access hygiene** | Every active directory role assignment, cross-referenced against PIM eligibility schedules. Flags privileged roles held permanently rather than activated through PIM. Inventories custom role definitions and their assignment scope. |
-| 2 | **Role-assignable group integrity** | Groups that can carry directory roles. Flags dynamic membership (attribute edit → admin rights), nested group members (hidden privilege path), and groups with no owner. |
+| 2 | **Role-assignable group integrity** | Groups that can carry directory roles, with member and owner counts. Flags groups with no owner. Also checks for dynamic membership and nested groups; Entra blocks both on role-assignable groups today, so a hit there would mean something unexpected rather than a common misconfiguration. |
 | 3 | **Administrative unit scoping** | AUs, their scoped role assignments and member counts. Flags admin rights delegated over empty AUs, and reports restricted-management AUs. |
 | 4 | **Guest / external identity lifecycle** | B2B guests with creation date and last sign-in. Flags guests inactive past a threshold, guests who never signed in, and invitations left pending. |
 | 5 | **Workload identity / app permission risk** | Admin-consented **application** permissions, tenant-wide **delegated** grants, and app credentials nearing expiry. Flags anything matching a configurable high-risk scope list. |
@@ -128,19 +130,38 @@ The run also writes two CSVs to `/output`:
 
 Keep the summaries and you have a defensible record of posture improving or degrading over time.
 
+### Lab tenant run
+
+_Placeholder._ Results and screenshots from a run against a real lab tenant will go here, with tenant names and IDs redacted. Until then, everything above is fabricated demo data.
+
 ---
 
 ## Prerequisites
 
 - **PowerShell 7.0 or later**
 - **Microsoft.Graph.Authentication** module (`Install-Module Microsoft.Graph.Authentication`)
-- An Entra ID account with sufficient read rights — **Global Reader** covers modules 1–6 and 8
+- An Entra ID account with sufficient read rights — **Global Reader** covers modules 1–6 and 8; module 7 also needs **Attribute Definition Reader** (see below)
 
-No other dependencies. The tool deliberately does not take a dependency on the full `Microsoft.Graph` cmdlet set, because every call goes through one hand-rolled request wrapper instead.
+No other dependencies.
+
+### What each module needs
+
+Every module runs on any tenant, but several only have something to find, or only return full data, at a given licence level. Where data is missing the module says so in its output instead of reporting a clean result.
+
+| # | Module | Graph scopes | Licence needed for full results |
+|---|---|---|---|
+| 1 | PrivilegedAccess | `RoleManagement.Read.Directory`, `RoleEligibilitySchedule.Read.Directory` | **P2** for PIM eligibility. Without it, standing admins are reported as *Warning: PIM could not be verified* rather than *Risk*. Custom roles need P1 to exist. |
+| 2 | RoleAssignableGroup | `Group.Read.All` | **P1**. Role-assignable groups can't be created without it, so a Free tenant reports none. |
+| 3 | AdministrativeUnit | `AdministrativeUnit.Read.All`, `RoleManagement.Read.Directory` | Free to create AUs; **P1** for each admin scoped to one. |
+| 4 | GuestLifecycle | `User.Read.All`, `AuditLog.Read.All` | **P1** for `signInActivity`. Without it you get the guest inventory and pending invitations, but no staleness. |
+| 5 | WorkloadIdentity | `Application.Read.All`, `Directory.Read.All` | Free. |
+| 6 | ConditionalAccess | `Policy.Read.All` | **P1**. Conditional Access is a P1 feature. |
+| 7 | CustomSecurityAttribute | `CustomSecAttributeDefinition.Read.All`, `RoleManagement.Read.Directory` | Free, but the signed-in account needs an attribute reader role. |
+| 8 | DormantAccount | `User.Read.All`, `AuditLog.Read.All`, `RoleManagement.Read.Directory` | **P1** for `signInActivity`. Without it the module reports that dormancy could not be assessed. | The tool deliberately does not take a dependency on the full `Microsoft.Graph` cmdlet set, because every call goes through one hand-rolled request wrapper instead.
 
 ### Graph scopes requested, and why
 
-Every scope below was verified against the Permissions table of the specific Graph API that needs it — several are not the obvious choice. **The tool requests only the scopes the modules you select actually need**, so running one module does not force consent to all nine.
+Every scope below was verified against the Permissions table of the specific Graph API that needs it — several are not the obvious choice. **The tool requests only the scopes the modules you select actually need**, so running one module does not force consent to all ten.
 
 | Scope | Why it is needed |
 |---|---|
@@ -165,35 +186,40 @@ Every scope below was verified against the Permissions table of the specific Gra
 
 ## How to run
 
-```bash
-git clone <your-repo-url>
+Run these in **PowerShell 7** (`pwsh`), not Windows PowerShell 5.1.
+
+```powershell
+git clone https://github.com/IAMJaySantiago/entrascope.git
+Set-Location ./entrascope
 ```
 
 Run everything:
 
-```bash
-pwsh ./entrascope.ps1
+```powershell
+./entrascope.ps1
 ```
 
-Run selected modules — which also narrows the consent request:
+Run selected modules, which also narrows the consent request:
 
-```bash
-pwsh ./entrascope.ps1 -Module PrivilegedAccess,ConditionalAccess
+```powershell
+./entrascope.ps1 -Module PrivilegedAccess,ConditionalAccess
 ```
 
 Console only, no files written:
 
-```bash
-pwsh ./entrascope.ps1 -SkipCsvExport
+```powershell
+./entrascope.ps1 -SkipCsvExport -SkipDashboard
 ```
 
 Any single module can also be run on its own after connecting:
 
-```bash
-pwsh -c "Import-Module ./src/EntraScope.psd1; Connect-EntraScopeGraph -Module GuestLifecycle; Get-EntraScopeGuestLifecycle -StaleDayThreshold 60"
+```powershell
+Import-Module ./src/EntraScope.psd1
+Connect-EntraScopeGraph -Module GuestLifecycle
+Get-EntraScopeGuestLifecycle -StaleDayThreshold 60
 ```
 
-A browser window opens for interactive sign-in. There is no unattended mode — see below.
+A browser window opens for interactive sign-in. There is no unattended mode, by design (see Design decisions). When you are done, `Disconnect-MgGraph` clears the cached sign-in.
 
 ### If sign-in says "That Microsoft account doesn't exist"
 
@@ -201,7 +227,7 @@ On Windows the Graph SDK defaults to **WAM** (Web Account Manager), the OS accou
 
 Use device code sign-in, which bypasses the broker:
 
-```bash
+```powershell
 ./entrascope.ps1 -UseDeviceCode
 ```
 
@@ -211,11 +237,11 @@ You get a code to enter at `microsoft.com/devicelogin`, where you pick the work 
 
 If your `Documents` folder is redirected into OneDrive with Files On-Demand, `Install-Module -Scope CurrentUser` can fail with "could not find a part of the path", because directory creation there reports success without persisting. Install to a plain local folder instead:
 
-```bash
+```powershell
 Save-Module -Name Microsoft.Graph.Authentication -Path C:\PSModules
 ```
 
-```bash
+```powershell
 [Environment]::SetEnvironmentVariable('PSModulePath','C:\PSModules','User')
 ```
 
@@ -265,7 +291,9 @@ entrascope/
 ├─ config.example.json               # committed template
 ├─ config.json                       # your real values (git-ignored)
 ├─ .gitignore
-├─ output/                           # timestamped CSVs (git-ignored)
+├─ output/                           # timestamped CSVs and dashboard (git-ignored)
+├─ docs/                             # fabricated demo console and dashboard
+├─ tools/                            # regenerates the demo files
 └─ src/
    ├─ EntraScope.psd1         # manifest: PS 7.0 min, one dependency
    ├─ EntraScope.psm1         # loader
@@ -305,9 +333,13 @@ Every source file is heavily commented, and the comments explain **why** a Graph
 ## Known limitations
 
 - **PIM activation is inferred, not read directly.** `/roleManagement/directory/roleAssignments` returns every *active* assignment, including PIM activations currently in flight. An active assignment with a matching eligibility is treated as a PIM activation; one without is treated as permanent. That is the right call in the overwhelming majority of cases, but an admin who holds both a permanent assignment *and* an eligibility for the same role will read as PIM-backed.
-- **Module 5 counts referenced principals, not effective ones.** A Conditional Access policy excluding one group counts as one excluded principal regardless of how many accounts that group contains, because group membership can change without the policy changing.
+- **Module 6 counts referenced principals, not effective ones.** A Conditional Access policy excluding one group counts as one excluded principal regardless of how many accounts that group contains, because group membership can change without the policy changing.
 - **Not tested against a live tenant in this repository's history.** The logic, rendering and CSV export are exercised with synthetic findings; the Graph query shapes are built against the current published API documentation.
 - Modules 4 and 8 require Entra ID P1/P2 for sign-in data, and module 7 requires an attribute-reader directory role, as described above.
+- **Security defaults are not checked.** Module 6 reads Conditional Access only. A tenant with no CA policies is reported as Risk even if security defaults are turned on and enforcing MFA, so check **Entra ID > Overview > Properties > Manage security defaults** before acting on that finding.
+- **PIM for Groups eligibility is not matched.** Module 1 compares eligibility per user and role. A role held through an eligible group membership is not recognised as PIM-backed.
+- **Some checks depend on scopes from other modules.** When a module runs on its own, principal names it has to look up separately can show as `(unresolvable principal …)`, because that lookup needs `Directory.Read.All` (requested by module 5). Module 8 also needs group read access to count privilege held through a role-assignable group, which it only has when module 2 or 5 runs in the same session. A full run has every scope and is not affected.
+- **Microsoft's own apps are not filtered out of module 5.** Application permissions held by Microsoft first-party service principals are reported alongside your own apps.
 
 ---
 
